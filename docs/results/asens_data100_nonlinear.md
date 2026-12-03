@@ -1,0 +1,1 @@
+| asens_data100_nonlinear | nonlinear | 0.3032 | 0.3024 | 0.3802 | plan-policy +0.0778 [+0.0598, +0.0959] | train 421s | val {"latent": 0.4993, "var": 0.076, "cov": 6.8625, "forecast": 0.5056, "reward": 0.0275, "value": 0.0027, "policy": -0.0465, "loss": 1.3391} |

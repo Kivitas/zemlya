@@ -17,6 +17,7 @@
   "pred_layers": 8,
   "pred_heads": 12,
   "pred_kv_heads": 4,
+  "action_cond": "token",
   "quantiles": [
     0.1,
     0.2,
@@ -53,5 +54,8 @@
   "w_reward": 1.0,
   "w_value": 1.0,
   "w_policy": 1.0,
-  "gamma": 0.97
+  "gamma": 0.97,
+  "w_inverse": 0.0,
+  "w_contrast": 0.0,
+  "contrast_margin": 0.02
 }

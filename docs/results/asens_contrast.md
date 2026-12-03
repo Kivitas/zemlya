@@ -1,0 +1,1 @@
+| asens_contrast | linear | 0.2975 | 0.2630 | 0.2998 | plan-policy +0.0368 [+0.0225, +0.0558] | train 255s | val {"latent": 0.4511, "var": 0.0883, "cov": 6.5073, "forecast": 0.2359, "reward": 0.0013, "value": 0.0134, "policy": -0.6704, "contrast": 0.0213, "contrast_gap": 0.0536, "loss": 0.4011} |

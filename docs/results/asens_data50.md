@@ -1,0 +1,1 @@
+| asens_data50 | linear | 0.2975 | 0.2763 | 0.2930 | plan-policy +0.0166 [+0.0070, +0.0287] | train 238s | val {"latent": 0.434, "var": 0.0888, "cov": 6.5316, "forecast": 0.2627, "reward": 0.0035, "value": 0.0043, "policy": -0.2408, "loss": 0.8136} |

@@ -75,14 +75,21 @@ class Env:
     def step(self, action):
         return self._run(action)
 
-    def make_dataset(self, size, context_len, horizon_patches, patch_len=None, seed=0):
-        """Logged trajectories as a torch Dataset (keys: context, future, actions, rewards[=-cost per patch])."""
+    def make_dataset(self, size, context_len, horizon_patches, patch_len=None, seed=0, random_frac=0.0):
+        """Logged trajectories as a torch Dataset (keys: context, future, actions, rewards[=-cost per patch]).
+
+        ``random_frac`` (explore option, default 0 = unchanged): per (episode, patch), with this probability the
+        logged action is uniform in [-1, 1] independent of the state, so actions are not confounded with state."""
         assert patch_len in (None, self.P), "patch_len must match the env's patch_len"
         self.reset(size, seed, context_len)
         ctx, acts, rew = self.obs(context_len).numpy(), [], []
         start = len(self.x)
+        er = np.random.default_rng([seed, 3]) if random_frac > 0 else None   # separate stream: default data unchanged
         for _ in range(horizon_patches):
             u = self.behaviour(self.x[-1])
+            if er is not None:
+                use = er.random((self.n, 1)) < random_frac
+                u = np.where(use, er.uniform(-1, 1, (self.n, self.A)), u)
             acts.append(u)
             rew.append(-self._run(u))
         fut = np.stack(self.x[start:], 1).astype(np.float32)

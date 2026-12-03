@@ -26,6 +26,15 @@ class LatentPredictor(nn.Module):
         self.backbone = Transformer(dp, cfg.pred_layers, cfg.pred_heads, cfg.pred_kv_heads,
                                     cfg.ffn_mult, causal=False, rope_base=cfg.rope_base)
         self.out_proj = nn.Linear(dp, d)
+        # Created last and only when enabled, so the default model's parameter init (RNG stream) is untouched.
+        self.film: Optional[nn.ModuleList] = None
+        if cfg.action_cond in ("film", "film_token"):
+            rng = torch.get_rng_state()      # zero-init below draws nothing useful: leave the RNG stream untouched
+            self.film = nn.ModuleList(nn.Linear(dp, 2 * dp) for _ in range(cfg.pred_layers))
+            torch.set_rng_state(rng)
+            for f in self.film:          # zero-init: starts as the action-agnostic predictor
+                nn.init.zeros_(f.weight)
+                nn.init.zeros_(f.bias)
 
     def forward(self, z_ctx: torch.Tensor, actions: torch.Tensor,
                 ctx_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
@@ -34,9 +43,21 @@ class LatentPredictor(nn.Module):
         B, H, _ = actions.shape
         assert H <= self.cfg.max_horizon_patches
         ctx = self.in_proj(z_ctx)
-        q = self.query[:H].unsqueeze(0) + self.action_mlp(actions)
+        a_emb = self.action_mlp(actions)
+        q = self.query[:H].unsqueeze(0).expand(B, -1, -1)
+        if self.film is None or self.cfg.action_cond == "film_token":
+            q = q + a_emb
         kpm = None
         if ctx_mask is not None:
             kpm = torch.cat([ctx_mask.bool(), torch.ones(B, H, dtype=torch.bool, device=ctx_mask.device)], 1)
-        h = self.backbone(torch.cat([ctx, q], dim=1), kpm)
+        x = torch.cat([ctx, q], dim=1)
+        if self.film is None:
+            h = self.backbone(x, kpm)
+        else:
+            # per-layer adaLN-style modulation of the future-token positions only, before every block
+            for blk, film in zip(self.backbone.blocks, self.film):
+                scale, shift = film(a_emb).chunk(2, dim=-1)
+                x = torch.cat([x[:, :-H], x[:, -H:] * (1 + scale) + shift], dim=1)
+                x = blk(x, kpm)
+            h = self.backbone.norm(x)
         return self.out_proj(h[:, -H:])

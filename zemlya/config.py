@@ -32,6 +32,9 @@ class ZemlyaConfig:
     pred_heads: int = 6
     pred_kv_heads: int = 3
 
+    action_cond: str = "token"     # "token" (action embedding added to the future queries) | "film" (per-layer
+                                   # zero-init FiLM on the future tokens, no token injection) | "film_token" (both)
+
     # ---- heads ---------------------------------------------------------
     quantiles: Tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
     head_hidden: int = 256
@@ -62,6 +65,9 @@ class ZemlyaConfig:
     w_value: float = 1.0
     w_policy: float = 1.0
     gamma: float = 0.97            # planning discount
+    w_inverse: float = 0.0         # >0: inverse-dynamics loss g(z_prev, z_hat[h]) -> action[h] (grads into predictor only)
+    w_contrast: float = 0.0        # >0: hinge loss forcing latent loss(true action) + margin < loss(batch-permuted action)
+    contrast_margin: float = 0.02  # margin of the action-contrast hinge (in layer-normed smooth-L1 units)
 
     # ------------------------------------------------------------------
     def __post_init__(self):
@@ -71,6 +77,8 @@ class ZemlyaConfig:
         if self.decision_latent == "detach" and not self.decode_detach:
             self.decision_latent = "full"      # old configs: decode_detach=False
         assert 0.0 <= self.decision_grad_scale <= 1.0
+        assert self.action_cond in ("token", "film", "film_token")
+        assert self.w_inverse >= 0.0 and self.w_contrast >= 0.0 and self.contrast_margin >= 0.0
         assert self.critic_dist in ("scalar", "twohot")
         assert self.critic_bins >= 3 and self.imagination_weight >= 0.0
         assert self.context_len % self.patch_len == 0, "context_len must be a multiple of patch_len"

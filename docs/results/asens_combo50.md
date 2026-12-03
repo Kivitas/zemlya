@@ -1,0 +1,1 @@
+| asens_combo50 | linear | 0.2975 | 0.2802 | 0.2768 | plan-policy -0.0033 [-0.0116, +0.0031] | train 304s | val {"latent": 0.4689, "var": 0.0804, "cov": 6.7831, "forecast": 0.2624, "reward": 0.0036, "value": 0.0888, "policy": -0.2496, "inverse": 0.0008, "contrast": 0.0155, "contrast_gap": 0.0898, "loss": 0.9421} |

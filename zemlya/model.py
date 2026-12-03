@@ -19,6 +19,7 @@ import torch.nn as nn
 from .config import ZemlyaConfig
 from .encoding import ContextEncoder, normalize, patch_validity, patchify
 from .heads import CriticHead, ForecastHead, PolicyHead
+from .nn.layers import MLP
 from .objectives import ForwardContext, Objective, default_objectives
 from .planning import modes as _modes
 from .planning.score import score as _score
@@ -45,6 +46,10 @@ class Zemlya(nn.Module):
         self.forecast_head = ForecastHead(cfg)
         self.critic = CriticHead(cfg)
         self.policy_head = PolicyHead(cfg)
+        # action-sensitivity auxiliary head: created only when enabled (default model is unchanged)
+        self.inverse_head: Optional[nn.Module] = None
+        if cfg.w_inverse > 0:
+            self.inverse_head = MLP(2 * cfg.d_model, cfg.head_hidden, cfg.action_dim)
         self._step = 0
         self.register_buffer("ret_scale", torch.zeros(()), persistent=False)
 
@@ -136,7 +141,7 @@ class Zemlya(nn.Module):
 
         fc = ForwardContext(model=self, cfg=cfg, batch=batch, z_ctx=z_ctx, z_hat=z_hat, z_tgt=z_tgt,
                             x_fut=x_fut, actions=actions, has_actions=has_actions, rewards=batch.get("rewards"),
-                            z_hat_dec=z_hat_dec)
+                            z_hat_dec=z_hat_dec, ctx_mask=pm)
         loss: Optional[torch.Tensor] = None
         m: Dict[str, torch.Tensor] = {}
         for obj in self.objectives:

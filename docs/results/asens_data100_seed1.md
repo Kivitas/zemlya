@@ -1,0 +1,1 @@
+| asens_data100_seed1 | linear | 0.2975 | 0.2964 | 0.2832 | plan-policy -0.0132 [-0.0191, -0.0077] | train 217s | val {"latent": 0.4376, "var": 0.0815, "cov": 6.8502, "forecast": 0.2704, "reward": 0.0073, "value": 0.1578, "policy": -0.0502, "loss": 1.1784} |

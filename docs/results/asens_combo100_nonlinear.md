@@ -1,0 +1,1 @@
+| asens_combo100_nonlinear | nonlinear | 0.3032 | 0.3029 | 0.4101 | plan-policy +0.1072 [+0.0870, +0.1281] | train 528s | val {"latent": 0.5294, "var": 0.0828, "cov": 6.9383, "forecast": 0.5055, "reward": 0.0276, "value": 0.0031, "policy": -0.0469, "inverse": 0.0007, "contrast": 0.0416, "contrast_gap": 0.0084, "loss": 1.4213} |

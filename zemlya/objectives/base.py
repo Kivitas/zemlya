@@ -24,6 +24,7 @@ class ForwardContext:
     has_actions: bool
     rewards: Optional[torch.Tensor] = None
     z_hat_dec: Optional[torch.Tensor] = None   # predictor re-run on stop-grad z_ctx ("predictor"/"branch" modes)
+    ctx_mask: Optional[torch.Tensor] = None    # (B,N) bool patch validity passed to the predictor (None = no mask)
 
     @property
     def B(self) -> int:
