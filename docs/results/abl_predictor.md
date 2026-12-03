@@ -1,0 +1,1 @@
+| abl_predictor | linear | 0.2975 | 0.3491 | 0.2188 | 0.2683 | 0.4895 | 0.4490 | plan-policy +0.2212 [+0.1539, +0.3029] | train 287s | val {"latent": 0.4817, "var": 0.1645, "cov": 6.5893, "forecast": 0.2321, "reward": 0.0013, "value": 0.168, "policy": -0.6713, "loss": 0.6397} |

@@ -1,0 +1,1 @@
+| abl_twohot | linear | 0.2975 | 0.3491 | 0.2188 | 0.2672 | 0.3318 | 0.2672 | plan-policy +0.0647 [+0.0419, +0.0900] | train 241s | val {"latent": 0.4592, "var": 0.0747, "cov": 6.6157, "forecast": 0.2407, "reward": 0.2809, "value": 0.682, "policy": -0.6798, "loss": 1.3224} |

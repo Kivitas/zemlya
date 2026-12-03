@@ -1,0 +1,92 @@
+{
+ "task": "linear",
+ "n": 64,
+ "K": 51,
+ "H": 4,
+ "pre_steps": 0,
+ "spearman_score_vs_realised": [
+  0.23479638009049775,
+  0.029457928551136506
+ ],
+ "spearman_noerr_pessimism0": [
+  0.25303167420814476,
+  0.03049808168613414
+ ],
+ "spearman_reward_head": [
+  0.3242392533936652,
+  0.03315402646128209
+ ],
+ "spearman_value_head": [
+  0.11092053167420814,
+  0.03588619862897675
+ ],
+ "reward_head_mae_per_patch": 0.35343272543351795,
+ "reward_scale_real_std": 0.8899574181060214,
+ "reward_head_bias": 0.3298467713002352,
+ "value_head_mae": 0.7881465449221278,
+ "value_real_std": 0.943268082594867,
+ "value_head_bias": 0.35438115035732154,
+ "latent": {
+  "rel_mse_vs_between_ctx_var_by_h": [
+   2.029330015182495,
+   2.812988042831421,
+   3.017787218093872,
+   3.2420711517333984
+  ],
+  "action_effect_true_var": 0.3826267719268799,
+  "action_effect_pred_var": 0.3887534737586975,
+  "action_effect_cosine": 0.19142688810825348
+ },
+ "within_ctx_std": {
+  "pred_reward_sum": 0.05383718013763428,
+  "pred_terminal_value": 0.2912735342979431,
+  "real_reward_sum": 0.38234322955329225,
+  "real_terminal": 0.034461818425547984
+ },
+ "cem": {
+  "model_score_cem": -0.6473990082740784,
+  "model_score_policy": -1.0914515256881714,
+  "model_score_zero": -1.1072044372558594,
+  "realised_cem": -2.5039029282508767,
+  "realised_policy": -2.454445974325051,
+  "realised_zero": -2.554838890491818,
+  "overestimate_cem(score-real)": 1.8565039181141534,
+  "overestimate_policy(score-real)": 1.3629945161577668,
+  "overestimate_zero(score-real)": 1.4476343838524268,
+  "realised_cem_minus_policy": [
+   -0.04945695392582522,
+   0.08477698869530555
+  ],
+  "frac_contexts_cem_beats_policy_realised": 0.34375,
+  "score_gain_cem_minus_policy": 0.44405245780944824,
+  "uncertainty_cem": 0.076602503657341,
+  "uncertainty_policy": 0.17746828496456146
+ },
+ "pick": {
+  "realised_of_model_argmax": -2.4960143607134717,
+  "realised_best_candidate": -2.1496560000143594,
+  "realised_mean_candidate": -2.666476386690231,
+  "realised_policy": -2.454445974325051,
+  "realised_zero": -2.554838890491818
+ },
+ "actions": {
+  "abs_policy": 0.08532609790563583,
+  "abs_cem": 0.2559617757797241,
+  "abs_dev_cem_vs_policy": 0.264594167470932,
+  "frac_cem_saturated(|a|>=0.99)": 0.015625,
+  "frac_policy_saturated": 0.0,
+  "abs_first_action_cem": 0.28239452838897705,
+  "abs_first_action_policy": 0.20203335583209991
+ },
+ "spearman_noise": [
+  0.14085597826086954,
+  0.03382751903698081
+ ],
+ "spearman_random": [
+  0.07546195652173913,
+  0.03277855144035278
+ ],
+ "sign_check_corr_all(score,real)_pooled": 0.24124382970892877,
+ "score_within_ctx_std": 0.3749780058860779,
+ "real_within_ctx_std": 0.3988341613924721
+}

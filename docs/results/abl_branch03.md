@@ -1,0 +1,1 @@
+| abl_branch03 | linear | 0.2975 | 0.3491 | 0.2188 | 0.2617 | 0.3024 | 0.2623 | plan-policy +0.0408 [+0.0235, +0.0632] | train 286s | val {"latent": 0.478, "var": 0.0884, "cov": 6.927, "forecast": 0.2402, "reward": 0.0014, "value": 0.0014, "policy": -0.6782, "loss": 0.4083} |

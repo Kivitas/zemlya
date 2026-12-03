@@ -1,0 +1,1 @@
+| asens_film | linear | 0.2975 | 0.2640 | 0.3391 | plan-policy +0.0751 [+0.0467, +0.1113] | train 242s | val {"latent": 0.4516, "var": 0.0734, "cov": 6.3487, "forecast": 0.2411, "reward": 0.0013, "value": 0.0021, "policy": -0.676, "loss": 0.3475} |

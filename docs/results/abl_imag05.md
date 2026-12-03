@@ -1,0 +1,1 @@
+| abl_imag05 | linear | 0.2975 | 0.3491 | 0.2188 | 0.2629 | 0.3108 | 0.2745 | plan-policy +0.0479 [+0.0332, +0.0662] | train 251s | val {"latent": 0.4896, "var": 0.075, "cov": 6.7578, "forecast": 0.2398, "reward": 0.0013, "value": 0.0044, "policy": -0.6697, "imag_value": 0.0052, "imag_scale": 1.0, "loss": 0.4134} |

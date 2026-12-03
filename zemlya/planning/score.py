@@ -16,12 +16,14 @@ def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
           risk_aversion: float = 0.0, action_cost: float = 0.0,
           goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
           pessimism: float = 1.0, return_uncertainty: bool = False,
-          ctx_mask: Optional[torch.Tensor] = None) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+          ctx_mask: Optional[torch.Tensor] = None,
+          value_weight: float = 1.0) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
     """Score candidate action sequences purely in latent space (MuZero-style: imagined
     discounted rewards + terminal value). (B,N,D),(B,H,A) -> (B,)
       pessimism      penalizes critic-ensemble disagreement (epistemic uncertainty)
       risk_aversion  penalizes forecast quantile spread (aleatoric uncertainty)
       goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost
+      value_weight   scales the terminal-value bootstrap (1.0 = default; 0 = reward-only)
       ctx_mask       (B,N) bool patch validity of z_ctx (padded latents are not attended)"""
     cfg = model.cfg
     z_hat = model.imagine(z_ctx, actions, ctx_mask)
@@ -29,7 +31,7 @@ def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
     disc = cfg.gamma ** torch.arange(H, device=actions.device, dtype=z_hat.dtype)
     r = symexp(model.critic.reward(z_hat, actions))                     # (K,B,H)
     v = symexp(model.critic.value(z_hat[:, -1:]))[..., 0]               # (K,B)
-    ret = (r * disc).sum(-1) + cfg.gamma ** H * v                       # (K,B)
+    ret = (r * disc).sum(-1) + value_weight * cfg.gamma ** H * v                       # (K,B)
     unc = ret.std(0, unbiased=False)
     total = ret.mean(0) - pessimism * unc
     if risk_aversion > 0:

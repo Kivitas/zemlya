@@ -15,17 +15,28 @@ if TYPE_CHECKING:  # pragma: no cover
 def refine_plan(model: "Zemlya", z_ctx: torch.Tensor, plan0: torch.Tensor, score0: Optional[torch.Tensor] = None, *,
                 steps: int = 5, lr: float = 0.05, risk_aversion: float = 0.0, action_cost: float = 0.0,
                 goal: Optional[torch.Tensor] = None, goal_weight: float = 1.0, pessimism: float = 1.0,
-                ctx_mask: Optional[torch.Tensor] = None):
+                ctx_mask: Optional[torch.Tensor] = None, value_weight: float = 1.0,
+                prior: Optional[torch.Tensor] = None, prior_weight: float = 0.0,
+                max_deviation: Optional[float] = None):
     """Adam ascent on the latent score w.r.t. the actions (clamped to the action bounds each step).
     Returns (best_plan, best_score) with best_score >= score(plan0) per row. Safe to call under no_grad."""
     lo, hi = model.cfg.action_low, model.cfg.action_high
     z = z_ctx.detach()
 
     def sc(a: torch.Tensor) -> torch.Tensor:
-        return score_actions(model, z, a, risk_aversion, action_cost, goal, goal_weight, pessimism, ctx_mask=ctx_mask)
+        t = score_actions(model, z, a, risk_aversion, action_cost, goal, goal_weight, pessimism, ctx_mask=ctx_mask,
+                          value_weight=value_weight)
+        if prior is not None and prior_weight > 0:
+            t = t - prior_weight * (a - prior).pow(2).mean(dim=(1, 2))
+        return t
+
+    def project(a: torch.Tensor) -> torch.Tensor:
+        if prior is not None and max_deviation is not None:
+            a = torch.max(torch.min(a, prior + max_deviation), prior - max_deviation)
+        return a.clamp(lo, hi)
 
     with torch.enable_grad():
-        x = plan0.detach().clamp(lo, hi).clone().requires_grad_(True)
+        x = project(plan0.detach()).clone().requires_grad_(True)
         opt = torch.optim.Adam([x], lr=lr)
         best_plan, best_score = x.detach().clone(), None
         if score0 is not None and torch.isfinite(score0).all():
@@ -45,7 +56,7 @@ def refine_plan(model: "Zemlya", z_ctx: torch.Tensor, plan0: torch.Tensor, score
             x.grad = g
             opt.step()
             with torch.no_grad():
-                x.clamp_(lo, hi)
+                x.copy_(project(x))
     return best_plan, best_score
 
 
@@ -57,7 +68,8 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
          init_plan: Optional[torch.Tensor] = None, target_return=None, pessimism: float = 1.0,
          generator: Optional[torch.Generator] = None, policy_samples: int = 0, std_decay: float = 1.0,
          grad_steps: int = 0, grad_lr: float = 0.05, elite_weighting: str = "mean",
-         temperature: float = 1.0) -> Dict[str, Any]:
+         temperature: float = 1.0, value_weight: float = 1.0, policy_prior_weight: float = 0.0,
+         max_deviation: Optional[float] = None, safe_margin: Optional[float] = None) -> Dict[str, Any]:
     """CEM search over action sequences scored in latent space. Returns action/plan/score/uncertainty/mode.
 
     Options (defaults reproduce plain CEM exactly):
@@ -65,6 +77,11 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
       std_decay        multiplies the CEM std after each iteration
       grad_steps/lr    Adam ascent on the score through the differentiable predictor after CEM
                        (the best plan seen is kept, so the result is never worse than the CEM plan)
+      value_weight     scales the terminal-value bootstrap in the score (0 = imagined rewards only)
+      policy_prior_weight  subtracts w * mean((a - policy_plan)^2) from every candidate's score (soft trust region)
+      max_deviation    hard trust region: candidates are clipped to policy_plan +- max_deviation
+      safe_margin      safe-improvement rule: return the policy plan unless the model score (without the prior
+                       penalty) of the found plan beats the policy plan's by more than this margin
       elite_weighting  'mean' (plain elite mean/std) | 'softmax' (MPPI-style, ``temperature``)"""
     assert elite_weighting in ("mean", "softmax"), elite_weighting
     cfg = model.cfg
@@ -103,9 +120,14 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
             pn = torch.randn(B, n_pol, H, A, device=context.device, generator=generator)
             pol = (pol_mean[:, None] + pol_std[:, None] * pn).clamp(lo, hi)
             cand = torch.cat([cand[:, :S - n_pol], pol], 1)
+        if max_deviation is not None:
+            cand = torch.max(torch.min(cand, pol_mean[:, None] + max_deviation), pol_mean[:, None] - max_deviation)
+            cand = cand.clamp(lo, hi)
         cand[:, 0] = mean                                              # always re-score the mean
         score = score_actions(model, z_rep, cand.reshape(B * S, H, A), risk_aversion, action_cost, goal,
-                              goal_weight, pessimism, ctx_mask=pm_rep).view(B, S)
+                              goal_weight, pessimism, ctx_mask=pm_rep, value_weight=value_weight).view(B, S)
+        if policy_prior_weight > 0:
+            score = score - policy_prior_weight * (cand - pol_mean[:, None]).pow(2).mean(dim=(2, 3))
         top = score.topk(k, dim=1).indices
         elite = torch.gather(cand, 1, top[:, :, None, None].expand(B, k, H, A))
         if elite_weighting == "softmax":
@@ -122,6 +144,15 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     if grad_steps > 0:
         best_plan, best_score = refine_plan(model, z_ctx, best_plan, best_score, steps=grad_steps, lr=grad_lr,
                                             risk_aversion=risk_aversion, action_cost=action_cost, goal=goal_b,
-                                            goal_weight=goal_weight, pessimism=pessimism, ctx_mask=pm)
+                                            goal_weight=goal_weight, pessimism=pessimism, ctx_mask=pm,
+                                            value_weight=value_weight, prior=pol_mean,
+                                            prior_weight=policy_prior_weight, max_deviation=max_deviation)
+    if safe_margin is not None:
+        raw = lambda p: score_actions(model, z_ctx, p, risk_aversion, action_cost, goal_b, goal_weight,  # noqa: E731
+                                      pessimism, ctx_mask=pm, value_weight=value_weight)
+        s_best, s_pol = raw(best_plan), raw(pol_mean)
+        keep = (s_best - s_pol) > safe_margin
+        best_plan = torch.where(keep[:, None, None], best_plan, pol_mean)
+        best_score = torch.where(keep, s_best, s_pol)
     _, unc = score_actions(model, z_ctx, best_plan, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
     return {"action": best_plan[:, 0], "plan": best_plan, "score": best_score, "uncertainty": unc, "mode": "plan"}
