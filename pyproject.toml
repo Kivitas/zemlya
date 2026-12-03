@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zemlya"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zemlya: a JEPA-style latent decision & prediction architecture for small (<500M) models"
 license = { text = "MIT" }
 authors = [{ name = "kivitas" }]
@@ -13,6 +13,7 @@ dependencies = ["torch>=2.1", "numpy>=1.24"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+parquet = ["pandas", "pyarrow"]
 
 [tool.setuptools.packages.find]
 include = ["zemlya*"]
