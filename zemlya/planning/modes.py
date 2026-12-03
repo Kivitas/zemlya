@@ -1,0 +1,92 @@
+"""Operating modes: 'policy' (amortized), 'plan' (CEM) and 'auto' (policy first, search when unsure)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Dict, Optional
+
+import torch
+
+from .cem import plan
+from .score import score as score_actions
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..model import Zemlya
+
+_ACT_KEYS = ("horizon_patches", "target_return", "pessimism")
+
+
+@dataclass
+class Selector:
+    """Chooses which rows of a batch get the expensive search in 'auto' mode.
+
+    threshold  rows whose critic-ensemble uncertainty exceeds it are candidates
+    budget     optional cap on the number of searched rows per call (most uncertain first)"""
+
+    threshold: float
+    budget: Optional[int] = None
+
+    def __call__(self, uncertainty: torch.Tensor) -> torch.Tensor:
+        need = uncertainty > self.threshold
+        if self.budget is not None and int(need.sum()) > self.budget:
+            top = torch.where(need, uncertainty, torch.full_like(uncertainty, float("-inf"))).topk(self.budget).indices
+            need = torch.zeros_like(need)
+            need[top] = True
+        return need
+
+
+@torch.no_grad()
+def act(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
+        horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0) -> Dict[str, Any]:
+    """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
+    H = horizon_patches or model.cfg.max_horizon_patches
+    z_ctx, _, pm = model.encode(context, mask, return_mask=True)
+    mean, _ = model.policy_head(z_ctx[:, -1], H, target_return)
+    pl = mean.clamp(model.cfg.action_low, model.cfg.action_high)
+    sc, unc = score_actions(model, z_ctx, pl, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
+    return {"action": pl[:, 0], "plan": pl, "score": sc, "uncertainty": unc, "mode": "policy"}
+
+
+def _subset_kwargs(kw: Dict[str, Any], idx: torch.Tensor, init_plan: torch.Tensor) -> Dict[str, Any]:
+    sub = dict(kw)
+    sub["init_plan"] = init_plan
+    if sub.get("goal_future") is not None:
+        sub["goal_future"] = sub["goal_future"][idx]
+    tr = sub.get("target_return")
+    if torch.is_tensor(tr) and tr.ndim > 0:
+        sub["target_return"] = tr[idx]
+    return sub
+
+
+def _merge(out: Dict[str, Any], idx: torch.Tensor, res: Dict[str, Any]) -> None:
+    H = res["plan"].shape[1]
+    out["plan"] = out["plan"].clone()
+    out["plan"][idx, :H] = res["plan"]
+    out["action"] = out["plan"][:, 0]
+    out["score"] = out["score"].clone()
+    out["score"][idx] = res["score"]
+    out["uncertainty"] = out["uncertainty"].clone()
+    out["uncertainty"][idx] = res["uncertainty"]
+
+
+@torch.no_grad()
+def decide(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
+           mode: str = "plan", uncertainty_threshold: Optional[float] = None,
+           search_budget: Optional[int] = None, **kw) -> Dict[str, Any]:
+    """mode='policy' (fast, amortized) | 'plan' (CEM search, 'System 2') | 'auto'
+    (policy first; search only for rows whose critic-ensemble uncertainty exceeds the threshold,
+    optionally capped at ``search_budget`` rows -- adaptive compute, ideal for small models)."""
+    if mode == "plan":
+        return plan(model, context, mask, **kw)
+    out = act(model, context, mask, **{k: kw[k] for k in _ACT_KEYS if k in kw})
+    if mode == "policy":
+        return out
+    assert mode == "auto" and uncertainty_threshold is not None
+    need = Selector(uncertainty_threshold, search_budget)(out["uncertainty"])
+    out["searched"] = need
+    if need.any():
+        idx = need.nonzero().squeeze(-1)
+        sub = _subset_kwargs(kw, idx, out["plan"][idx])
+        res = plan(model, context[idx], None if mask is None else mask[idx], **sub)
+        _merge(out, idx, res)
+    out["mode"] = "auto"
+    return out

@@ -17,9 +17,12 @@ dev = ["pytest"]
 [tool.setuptools.packages.find]
 include = ["zemlya*"]
 
+[tool.setuptools.package-data]
+zemlya = ["py.typed"]
+
 [tool.ruff]
 line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
-ignore = ["E501"]  # long lines tolerated until the phase-2 restructure
+ignore = ["E501"]  # a few long comment/docstring lines are tolerated

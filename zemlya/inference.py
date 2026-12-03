@@ -4,7 +4,8 @@ from __future__ import annotations
 import torch
 
 from .config import ZemlyaConfig
-from .model import EMA_PREFIX, EMATarget, Zemlya
+from .model import Zemlya
+from .world.ema import EMA_PREFIX, EMATarget
 
 _EMA_KEY_PREFIXES = (EMA_PREFIX, "target_encoder.")
 

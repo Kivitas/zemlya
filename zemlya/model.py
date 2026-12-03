@@ -11,54 +11,36 @@ from __future__ import annotations
 
 import copy
 import warnings
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
 
-from . import losses as L
 from .config import ZemlyaConfig
-from .encoder import ContextEncoder, normalize, patch_validity, patchify
+from .encoding import ContextEncoder, normalize, patch_validity, patchify
 from .heads import CriticHead, ForecastHead, PolicyHead
-from .predictor import LatentPredictor
+from .objectives import ForwardContext, Objective, default_objectives
+from .planning import modes as _modes
+from .planning.score import score as _score
+from .world.ema import EMA_PREFIX, EMATarget, remap_legacy_ema_keys
+from .world.predictor import LatentPredictor
 
-
-class EMATarget(nn.Module):
-    """Frozen exponential-moving-average copy of an encoder (training-only target network)."""
-
-    def __init__(self, online: nn.Module):
-        super().__init__()
-        self.encoder = copy.deepcopy(online)
-        for p in self.encoder.parameters():
-            p.requires_grad_(False)
-
-    @torch.no_grad()
-    def update(self, online: nn.Module, momentum: float) -> None:
-        for pt, po in zip(self.encoder.parameters(), online.parameters()):
-            pt.mul_(momentum).add_(po.detach(), alpha=1.0 - momentum)
-
-    def forward(self, *args, **kwargs):
-        return self.encoder(*args, **kwargs)
-
-
-EMA_PREFIX = "ema."
-_LEGACY_EMA_PREFIX = "target_encoder."
-
-
-def _remap_legacy_ema_keys(state_dict, prefix, *args):
-    """Checkpoints written before EMATarget stored the EMA as 'target_encoder.*'."""
-    old = prefix + _LEGACY_EMA_PREFIX
-    for k in [k for k in state_dict if k.startswith(old)]:
-        state_dict[prefix + EMA_PREFIX + "encoder." + k[len(old):]] = state_dict.pop(k)
+__all__ = ["Zemlya", "EMATarget", "EMA_PREFIX"]
 
 
 class Zemlya(nn.Module):
+    """JEPA latent world model + decision maker.
+
+    Public API: ``forward`` (training loss), ``encode``, ``imagine``, ``forecast``, ``score``, ``act``,
+    ``decide``, ``plan``, ``update_target``, ``export_for_inference``, ``param_counts``."""
+
     def __init__(self, cfg: ZemlyaConfig):
         super().__init__()
         self.cfg = cfg
+        self.objectives: List[Objective] = default_objectives()
         self.encoder = ContextEncoder(cfg)
         self.ema: Optional[EMATarget] = EMATarget(self.encoder)
-        self._register_load_state_dict_pre_hook(_remap_legacy_ema_keys)
+        self._register_load_state_dict_pre_hook(remap_legacy_ema_keys)
         self.predictor = LatentPredictor(cfg)
         self.forecast_head = ForecastHead(cfg)
         self.critic = CriticHead(cfg)
@@ -92,7 +74,11 @@ class Zemlya(nn.Module):
         return self.predictor(z_ctx, actions, ctx_mask)
 
     # ------------------------------------------------------------------ training
-    def forward(self, batch: Dict[str, torch.Tensor]):
+    def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """Training pass: encode context, build EMA targets, predict, then apply ``self.objectives``.
+
+        batch: context (B,T,C), future (B,H*P,C), optional actions (B,H,A), rewards (B,H), context_mask (B,T).
+        Returns (total loss, metrics dict that includes the total under 'loss')."""
         cfg, P = self.cfg, self.cfg.patch_len
         ctx, fut = batch["context"], batch["future"]
         mask = batch.get("context_mask")
@@ -106,7 +92,6 @@ class Zemlya(nn.Module):
             # no-action forecast). Reward, value and policy need real actions and are NOT
             # trained on these fabricated zeros.
             actions = ctx.new_zeros(B, H, cfg.action_dim)
-        rewards = batch.get("rewards")
 
         x_ctx, stats, mask = normalize(ctx, mask)
         x_fut = (fut - stats.mean) / stats.std
@@ -125,46 +110,17 @@ class Zemlya(nn.Module):
 
         z_hat = self.predictor(z_ctx, actions, pm)
 
+        fc = ForwardContext(model=self, cfg=cfg, batch=batch, z_ctx=z_ctx, z_hat=z_hat, z_tgt=z_tgt,
+                            x_fut=x_fut, actions=actions, has_actions=has_actions, rewards=batch.get("rewards"))
+        loss: Optional[torch.Tensor] = None
         m: Dict[str, torch.Tensor] = {}
-        m["latent"] = L.latent_loss(z_hat, z_tgt)
-        loss = cfg.w_latent * m["latent"]
-        if cfg.regularizer == "sigreg":
-            m["sigreg"] = L.sigreg_loss(z_ctx) + L.sigreg_loss(z_hat)
-            loss = loss + cfg.w_sigreg * m["sigreg"]
-        else:
-            m["var"] = L.variance_loss(z_ctx) + L.variance_loss(z_hat)
-            m["cov"] = L.covariance_loss(z_ctx) + L.covariance_loss(z_hat)
-            loss = loss + cfg.w_var * m["var"] + cfg.w_cov * m["cov"]
-
-        zh = z_hat.detach() if cfg.decode_detach else z_hat
-        zl = z_ctx[:, -1].detach() if cfg.decode_detach else z_ctx[:, -1]
-
-        q = self.forecast_head(zh)
-        tgt = x_fut.reshape(B, H, P, cfg.channels)
-        m["forecast"] = L.pinball_loss(q, tgt, cfg.quantiles)
-        loss = loss + cfg.w_forecast * m["forecast"]
-
-        ret = None
-        if has_actions and rewards is not None:
-            disc = cfg.gamma ** torch.arange(H, device=rewards.device, dtype=rewards.dtype)
-            ret = (rewards * disc).sum(1)                                   # hindsight discounted return
-            r_pred = self.critic.reward(zh, actions)                       # (K,B,H) symlog
-            m["reward"] = torch.nn.functional.mse_loss(r_pred, L.symlog(rewards).expand_as(r_pred))
-            with torch.no_grad():                                          # lambda-return value targets
-                v_all = L.symexp(self.critic.value(torch.cat([zl[:, None], zh], 1)).mean(0))   # (B,1+H)
-                R, R_ctx = L.lambda_returns(rewards, v_all[:, 1:], cfg.gamma, cfg.lam)
-            v_pred = self.critic.value(torch.cat([zl[:, None], zh], 1))     # (K,B,1+H)
-            v_tgt = L.symlog(torch.cat([R_ctx[:, None], R], 1))[None].expand_as(v_pred)
-            m["value"] = torch.nn.functional.mse_loss(v_pred[..., :-1], v_tgt[..., :-1])   # last has no signal
-            loss = loss + cfg.w_reward * m["reward"] + cfg.w_value * m["value"]
-        if has_actions:
-            keep = None
-            if ret is not None:
-                keep = torch.rand(B, device=ctx.device) >= cfg.return_dropout
-            mean, log_std = self.policy_head(zl, H, ret, keep)
-            m["policy"] = L.gaussian_nll(mean, log_std, actions)
-            loss = loss + cfg.w_policy * m["policy"]
-
+        for obj in self.objectives:
+            res = obj(fc)
+            if res is None:
+                continue
+            part, mets = res
+            loss = part if loss is None else loss + part
+            m.update(mets)
         m["loss"] = loss
         return loss, m
 
@@ -214,80 +170,32 @@ class Zemlya(nn.Module):
               risk_aversion: float = 0.0, action_cost: float = 0.0,
               goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
               pessimism: float = 1.0, return_uncertainty: bool = False,
-              ctx_mask: Optional[torch.Tensor] = None):
-        """Score candidate action sequences purely in latent space (MuZero-style: imagined
-        discounted rewards + terminal value). (B,N,D),(B,H,A) -> (B,)
-          pessimism      penalizes critic-ensemble disagreement (epistemic uncertainty)
-          risk_aversion  penalizes forecast quantile spread (aleatoric uncertainty)
-          goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost
-          ctx_mask       (B,N) bool patch validity of z_ctx (padded latents are not attended)"""
-        z_hat = self.imagine(z_ctx, actions, ctx_mask)
-        H = actions.shape[1]
-        disc = self.cfg.gamma ** torch.arange(H, device=actions.device, dtype=z_hat.dtype)
-        r = L.symexp(self.critic.reward(z_hat, actions))                    # (K,B,H)
-        v = L.symexp(self.critic.value(z_hat[:, -1:]))[..., 0]              # (K,B)
-        ret = (r * disc).sum(-1) + self.cfg.gamma ** H * v                  # (K,B)
-        unc = ret.std(0, unbiased=False)
-        total = ret.mean(0) - pessimism * unc
-        if risk_aversion > 0:
-            q = self.forecast_head(z_hat)
-            total = total - risk_aversion * (q[..., -1] - q[..., 0]).mean(dim=(1, 2, 3))
-        if goal_latents is not None:
-            ph = torch.nn.functional.layer_norm(z_hat.float(), z_hat.shape[-1:])
-            gl = torch.nn.functional.layer_norm(goal_latents.float(), z_hat.shape[-1:])
-            total = total - goal_weight * (ph - gl).pow(2).mean(dim=(1, 2))
-        if action_cost > 0:
-            total = total - action_cost * actions.pow(2).mean(dim=(1, 2))
-        return (total, unc) if return_uncertainty else total
+              ctx_mask: Optional[torch.Tensor] = None) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+        """Score candidate action sequences in latent space; see :func:`zemlya.planning.score.score`.
+        (B,N,D),(B,H,A) -> (B,) (or ``(score, uncertainty)`` with ``return_uncertainty``)."""
+        return _score(self, z_ctx, actions, risk_aversion, action_cost, goal_latents, goal_weight,
+                      pessimism, return_uncertainty, ctx_mask)
 
     # ---- three operating modes (cf. WHAM: world model / policy / both) --------------------
     @torch.no_grad()
     def act(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
-            horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0):
-        """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
-        H = horizon_patches or self.cfg.max_horizon_patches
-        z_ctx, _, pm = self.encode(context, mask, return_mask=True)
-        mean, _ = self.policy_head(z_ctx[:, -1], H, target_return)
-        plan = mean.clamp(self.cfg.action_low, self.cfg.action_high)
-        score, unc = self.score(z_ctx, plan, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
-        return {"action": plan[:, 0], "plan": plan, "score": score, "uncertainty": unc, "mode": "policy"}
+            horizon_patches: Optional[int] = None, target_return=None,
+            pessimism: float = 1.0) -> Dict[str, Any]:
+        """'System 1': amortized policy only (see :func:`zemlya.planning.modes.act`)."""
+        return _modes.act(self, context, mask, horizon_patches=horizon_patches,
+                          target_return=target_return, pessimism=pessimism)
 
     @torch.no_grad()
     def decide(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
-               mode: str = "plan", uncertainty_threshold: Optional[float] = None, **kw):
-        """mode='policy' (fast, amortized) | 'plan' (CEM search, 'System 2') | 'auto'
-        (policy first; search only for rows whose critic-ensemble uncertainty exceeds the threshold
-        -- adaptive compute, ideal for small models)."""
-        from .planner import plan
-        if mode == "plan":
-            return plan(self, context, mask, **kw)
-        act_kw = {k: kw[k] for k in ("horizon_patches", "target_return", "pessimism") if k in kw}
-        out = self.act(context, mask, **act_kw)
-        if mode == "policy":
-            return out
-        assert mode == "auto" and uncertainty_threshold is not None
-        need = out["uncertainty"] > uncertainty_threshold
-        out["searched"] = need
-        if need.any():
-            idx = need.nonzero().squeeze(-1)
-            sub = dict(kw)
-            sub["init_plan"] = out["plan"][idx]
-            if sub.get("goal_future") is not None:
-                sub["goal_future"] = sub["goal_future"][idx]
-            tr = sub.get("target_return")
-            if torch.is_tensor(tr) and tr.ndim > 0:
-                sub["target_return"] = tr[idx]
-            res = plan(self, context[idx], None if mask is None else mask[idx], **sub)
-            H = res["plan"].shape[1]
-            out["plan"] = out["plan"].clone()
-            out["plan"][idx, :H] = res["plan"]
-            out["action"] = out["plan"][:, 0]
-            out["score"] = out["score"].clone()
-            out["score"][idx] = res["score"]
-            out["uncertainty"] = out["uncertainty"].clone()
-            out["uncertainty"][idx] = res["uncertainty"]
-        out["mode"] = "auto"
-        return out
+               mode: str = "plan", uncertainty_threshold: Optional[float] = None, **kw) -> Dict[str, Any]:
+        """mode='policy' | 'plan' (CEM) | 'auto' (policy, search only when uncertain);
+        see :func:`zemlya.planning.modes.decide`. Returns action/plan/score/uncertainty/mode."""
+        return _modes.decide(self, context, mask, mode=mode, uncertainty_threshold=uncertainty_threshold, **kw)
+
+    @torch.no_grad()
+    def plan(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, **kw) -> Dict[str, Any]:
+        """CEM planning in latent space (``decide(mode='plan')``); see :func:`zemlya.planning.cem.plan`."""
+        return _modes.plan(self, context, mask, **kw)
 
     # ------------------------------------------------------------------ utils
     def export_for_inference(self) -> "Zemlya":

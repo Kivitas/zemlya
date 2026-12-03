@@ -1,0 +1,44 @@
+"""Latent-space scoring of candidate action sequences."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Optional, Tuple, Union
+
+import torch
+import torch.nn.functional as F
+
+from ..objectives.rl import symexp
+
+if TYPE_CHECKING:  # pragma: no cover
+    from ..model import Zemlya
+
+
+def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
+          risk_aversion: float = 0.0, action_cost: float = 0.0,
+          goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
+          pessimism: float = 1.0, return_uncertainty: bool = False,
+          ctx_mask: Optional[torch.Tensor] = None) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+    """Score candidate action sequences purely in latent space (MuZero-style: imagined
+    discounted rewards + terminal value). (B,N,D),(B,H,A) -> (B,)
+      pessimism      penalizes critic-ensemble disagreement (epistemic uncertainty)
+      risk_aversion  penalizes forecast quantile spread (aleatoric uncertainty)
+      goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost
+      ctx_mask       (B,N) bool patch validity of z_ctx (padded latents are not attended)"""
+    cfg = model.cfg
+    z_hat = model.imagine(z_ctx, actions, ctx_mask)
+    H = actions.shape[1]
+    disc = cfg.gamma ** torch.arange(H, device=actions.device, dtype=z_hat.dtype)
+    r = symexp(model.critic.reward(z_hat, actions))                     # (K,B,H)
+    v = symexp(model.critic.value(z_hat[:, -1:]))[..., 0]               # (K,B)
+    ret = (r * disc).sum(-1) + cfg.gamma ** H * v                       # (K,B)
+    unc = ret.std(0, unbiased=False)
+    total = ret.mean(0) - pessimism * unc
+    if risk_aversion > 0:
+        q = model.forecast_head(z_hat)
+        total = total - risk_aversion * (q[..., -1] - q[..., 0]).mean(dim=(1, 2, 3))
+    if goal_latents is not None:
+        ph = F.layer_norm(z_hat.float(), z_hat.shape[-1:])
+        gl = F.layer_norm(goal_latents.float(), z_hat.shape[-1:])
+        total = total - goal_weight * (ph - gl).pow(2).mean(dim=(1, 2))
+    if action_cost > 0:
+        total = total - action_cost * actions.pow(2).mean(dim=(1, 2))
+    return (total, unc) if return_uncertainty else total

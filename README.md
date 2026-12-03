@@ -84,12 +84,17 @@ Own data: `.npz` with `context (N,T,C)`, `future (N,H*P,C)`, optional `actions (
 ## Layout
 
 ```
-zemlya/config.py     config + presets      zemlya/predictor.py  action-conditioned latent predictor
-zemlya/layers.py     RMSNorm/RoPE/GQA/..   zemlya/heads.py      forecast / reward / policy heads
-zemlya/encoder.py    norm, patching, enc   zemlya/losses.py     latent, VICReg, pinball, NLL
-zemlya/model.py      Zemlya (train/forecast/score)   zemlya/planner.py   CEM planner
-zemlya/data.py       synthetic + array datasets      zemlya/train.py     training loop
-configs/*.json       presets               tests/ scripts/
+zemlya/config.py      config + presets            zemlya/model.py      Zemlya: thin composition + public API
+zemlya/nn/            RMSNorm/RoPE/SwiGLU/MLP (layers), GQA + blocks (attention)
+zemlya/encoding/      normalize/patchify, ContextEncoder
+zemlya/world/         LatentPredictor, EMATarget (+ legacy key remap)
+zemlya/heads/         forecast, critic (reward/value), policy
+zemlya/objectives/    Objective + ForwardContext; jepa, regularizers (VICReg/SIGReg), forecast, rl
+zemlya/planning/      score, cem (planner), modes (policy/plan/auto + Selector)
+zemlya/training/      loop (`python -m zemlya.train`), diagnostics
+zemlya/data/          synthetic + array datasets   zemlya/inference.py  checkpoint loading
+zemlya/{layers,losses,planner,encoder,predictor,diagnostics}.py   deprecated shims, removed in 0.3
+configs/*.json presets    benchmarks/ scripts/ tests/ (tests/test_golden.py pins numerics)
 ```
 
 ## Limits

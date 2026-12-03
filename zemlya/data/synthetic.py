@@ -1,5 +1,4 @@
-"""Datasets. `SyntheticControlDataset` is a self-contained regulation task for smoke tests;
-`ArrayDataset` wraps your own logged (obs, action, reward) trajectories."""
+"""Synthetic regulation task for smoke tests."""
 from __future__ import annotations
 
 import numpy as np
@@ -49,24 +48,3 @@ class SyntheticControlDataset(Dataset):
             "actions": torch.from_numpy(fut_acts.copy()),
             "rewards": torch.from_numpy(r),
         }
-
-
-class ArrayDataset(Dataset):
-    """context:(N,T,C) future:(N,H*P,C) [actions:(N,H,A)] [rewards:(N,H)] [context_mask:(N,T)]"""
-
-    KEYS = ("context", "future", "actions", "rewards", "context_mask")
-
-    def __init__(self, **arrays):
-        self.d = {k: torch.as_tensor(v, dtype=torch.float32) for k, v in arrays.items() if k in self.KEYS}
-        assert "context" in self.d and "future" in self.d
-
-    @classmethod
-    def from_npz(cls, path: str):
-        z = np.load(path)
-        return cls(**{k: z[k] for k in z.files})
-
-    def __len__(self):
-        return len(self.d["context"])
-
-    def __getitem__(self, i):
-        return {k: v[i] for k, v in self.d.items()}
