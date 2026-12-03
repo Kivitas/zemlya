@@ -26,7 +26,6 @@ def test_padding_prefix_does_not_leak():
     assert torch.allclose(z_a[:, -1], z_b[:, -1], atol=1e-5)
 
 
-@pytest.mark.xfail(strict=False, reason="missing 'actions' silently trains reward/value on zero actions")
 def test_missing_actions_does_not_train_reward():
     torch.manual_seed(0)
     cfg = ZemlyaConfig.preset("nano", context_len=128, max_horizon_patches=4)
@@ -35,8 +34,8 @@ def test_missing_actions_does_not_train_reward():
     assert "actions" not in batch and "rewards" in batch
 
     model = Zemlya(cfg)
-    try:
-        _, metrics = model(batch)
-    except (ValueError, AssertionError, KeyError):
-        return  # raising is an acceptable fix
-    assert "reward" not in metrics
+    loss, metrics = model(batch)
+    loss.backward()
+    assert not {"reward", "value", "policy"} & set(metrics)
+    assert "latent" in metrics and "forecast" in metrics     # passive (no-action) forecast still trains
+    assert all(p.grad is None for p in model.critic.parameters())

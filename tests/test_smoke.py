@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from zemlya import PRESETS, Zemlya, ZemlyaConfig
@@ -47,9 +48,42 @@ def test_decide_in_bounds():
 
 
 def test_strip_for_inference():
-    m = Zemlya(_cfg()).strip_for_inference().eval()
-    assert m.target_encoder is None
+    with pytest.warns(DeprecationWarning):
+        m = Zemlya(_cfg()).strip_for_inference().eval()
+    assert m.target_encoder is None and m.ema is None
     m.decide(torch.randn(1, 128, 1), horizon_patches=2, num_samples=8, iters=1)
+
+
+def test_export_for_inference_is_new_module():
+    m = Zemlya(_cfg())
+    e = m.export_for_inference()
+    assert e is not m and e.ema is None and not e.training and m.ema is not None
+    assert not any(k.startswith("ema.") for k in e.state_dict())
+    assert m.param_counts()["deployable"] == e.param_counts()["deployable"]
+    ctx = torch.randn(1, 128, 1)
+    e.encode_goal(ctx, torch.zeros(1, 32, 1))      # explicit online-encoder fallback
+
+
+def test_legacy_target_encoder_keys_load():
+    m = Zemlya(_cfg())
+    legacy = {(("target_encoder." + k[len("ema.encoder."):]) if k.startswith("ema.encoder.") else k): v
+              for k, v in m.state_dict().items()}
+    assert any(k.startswith("target_encoder.") for k in legacy)
+    m2 = Zemlya(_cfg())
+    m2.load_state_dict(legacy)
+    for a, b in zip(m.ema.parameters(), m2.ema.parameters()):
+        assert torch.equal(a, b)
+
+
+def test_inference_load_with_and_without_ema(tmp_path):
+    from zemlya.inference import load
+    m = Zemlya(_cfg())
+    sd = m.state_dict()
+    p1, p2 = tmp_path / "full.pt", tmp_path / "noema.pt"
+    torch.save({"cfg": m.cfg.to_dict(), "model": sd}, p1)
+    torch.save({"cfg": m.cfg.to_dict(), "model": {k: v for k, v in sd.items() if not k.startswith("ema.")}}, p2)
+    assert load(str(p1)).ema is None and load(str(p2)).ema is None
+    assert load(str(p1), strip=False).ema is not None and load(str(p2), strip=False).ema is not None
 
 
 def test_multivariate_variate_attention():

@@ -52,7 +52,7 @@ Why this suits small models:
 | base  | 222.9M | ~245M  | 401.3M |
 | max   | 408.8M | ~449M  | 754.6M |
 
-The EMA target encoder is training-only (`model.strip_for_inference()`). `python scripts/count_params.py` reprints this.
+The EMA target encoder is training-only (`model.export_for_inference()` returns a copy without it; `strip_for_inference()` is a deprecated in-place alias). `python scripts/count_params.py` reprints this.
 
 ## Usage
 

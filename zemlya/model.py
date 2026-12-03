@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import copy
+import warnings
 from typing import Dict, Optional
 
 import torch
@@ -22,18 +23,51 @@ from .heads import CriticHead, ForecastHead, PolicyHead
 from .predictor import LatentPredictor
 
 
+class EMATarget(nn.Module):
+    """Frozen exponential-moving-average copy of an encoder (training-only target network)."""
+
+    def __init__(self, online: nn.Module):
+        super().__init__()
+        self.encoder = copy.deepcopy(online)
+        for p in self.encoder.parameters():
+            p.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, online: nn.Module, momentum: float) -> None:
+        for pt, po in zip(self.encoder.parameters(), online.parameters()):
+            pt.mul_(momentum).add_(po.detach(), alpha=1.0 - momentum)
+
+    def forward(self, *args, **kwargs):
+        return self.encoder(*args, **kwargs)
+
+
+EMA_PREFIX = "ema."
+_LEGACY_EMA_PREFIX = "target_encoder."
+
+
+def _remap_legacy_ema_keys(state_dict, prefix, *args):
+    """Checkpoints written before EMATarget stored the EMA as 'target_encoder.*'."""
+    old = prefix + _LEGACY_EMA_PREFIX
+    for k in [k for k in state_dict if k.startswith(old)]:
+        state_dict[prefix + EMA_PREFIX + "encoder." + k[len(old):]] = state_dict.pop(k)
+
+
 class Zemlya(nn.Module):
     def __init__(self, cfg: ZemlyaConfig):
         super().__init__()
         self.cfg = cfg
         self.encoder = ContextEncoder(cfg)
-        self.target_encoder: Optional[ContextEncoder] = copy.deepcopy(self.encoder)
-        for p in self.target_encoder.parameters():
-            p.requires_grad_(False)
+        self.ema: Optional[EMATarget] = EMATarget(self.encoder)
+        self._register_load_state_dict_pre_hook(_remap_legacy_ema_keys)
         self.predictor = LatentPredictor(cfg)
         self.forecast_head = ForecastHead(cfg)
         self.critic = CriticHead(cfg)
         self.policy_head = PolicyHead(cfg)
+
+    @property
+    def target_encoder(self) -> Optional[EMATarget]:
+        """Back-compat alias for ``self.ema`` (None after export/strip)."""
+        return self.ema
 
     # ------------------------------------------------------------------ encode / imagine
     def encode(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None):
@@ -52,7 +86,12 @@ class Zemlya(nn.Module):
         mask = batch.get("context_mask")
         B, H = ctx.shape[0], fut.shape[1] // P
         actions = batch.get("actions")
-        if actions is None:
+        has_actions = actions is not None
+        if not has_actions:
+            # Passive (no-action) regime: zeros are only a neutral conditioning input for the
+            # JEPA latent / regularizer / forecast losses (the forecast is then a passive,
+            # no-action forecast). Reward, value and policy need real actions and are NOT
+            # trained on these fabricated zeros.
             actions = ctx.new_zeros(B, H, cfg.action_dim)
         rewards = batch.get("rewards")
 
@@ -61,10 +100,13 @@ class Zemlya(nn.Module):
         z_ctx = self.encoder(patchify(x_ctx, mask, P), stats)
         N = z_ctx.shape[1]
 
+        if self.ema is None:
+            raise RuntimeError("Zemlya.forward needs the EMA target; it was removed by "
+                               "export_for_inference()/strip_for_inference() (inference-only model).")
         with torch.no_grad():
             full = torch.cat([x_ctx, x_fut], dim=1)
             fmask = torch.cat([mask, mask.new_ones(B, fut.shape[1])], dim=1)
-            z_tgt = self.target_encoder(patchify(full, fmask, P), stats)[:, N:N + H]
+            z_tgt = self.ema(patchify(full, fmask, P), stats)[:, N:N + H]
 
         z_hat = self.predictor(z_ctx, actions)
 
@@ -88,7 +130,7 @@ class Zemlya(nn.Module):
         loss = loss + cfg.w_forecast * m["forecast"]
 
         ret = None
-        if rewards is not None:
+        if has_actions and rewards is not None:
             disc = cfg.gamma ** torch.arange(H, device=rewards.device, dtype=rewards.dtype)
             ret = (rewards * disc).sum(1)                                   # hindsight discounted return
             r_pred = self.critic.reward(zh, actions)                       # (K,B,H) symlog
@@ -100,7 +142,7 @@ class Zemlya(nn.Module):
             v_tgt = L.symlog(torch.cat([R_ctx[:, None], R], 1))[None].expand_as(v_pred)
             m["value"] = torch.nn.functional.mse_loss(v_pred[..., :-1], v_tgt[..., :-1])   # last has no signal
             loss = loss + cfg.w_reward * m["reward"] + cfg.w_value * m["value"]
-        if "actions" in batch:
+        if has_actions:
             keep = None
             if ret is not None:
                 keep = torch.rand(B, device=ctx.device) >= cfg.return_dropout
@@ -113,8 +155,9 @@ class Zemlya(nn.Module):
 
     @torch.no_grad()
     def update_target(self, momentum: float) -> None:
-        for pt, po in zip(self.target_encoder.parameters(), self.encoder.parameters()):
-            pt.mul_(momentum).add_(po.detach(), alpha=1.0 - momentum)
+        if self.ema is None:
+            raise RuntimeError("no EMA target (inference-only model)")
+        self.ema.update(self.encoder, momentum)
 
     # ------------------------------------------------------------------ prediction
     @torch.no_grad()
@@ -137,14 +180,15 @@ class Zemlya(nn.Module):
                     mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         """Latents of a *desired* future trajectory (B,H*P,C) -- e.g. a constant setpoint.
         Built exactly like training targets (context prefix + future); uses the EMA target
-        encoder if present, else the online encoder."""
+        encoder when present; on an inference-only model (no EMA) it explicitly falls back to
+        the online encoder, which gives slightly different (non-EMA) goal latents."""
         P = self.cfg.patch_len
         x_ctx, stats, mask = normalize(context, mask)
         x_goal = (goal_future - stats.mean) / stats.std
         B, H = context.shape[0], goal_future.shape[1] // P
         full = torch.cat([x_ctx, x_goal], 1)
         fmask = torch.cat([mask, mask.new_ones(B, goal_future.shape[1])], 1)
-        enc = self.target_encoder if self.target_encoder is not None else self.encoder
+        enc = self.ema if self.ema is not None else self.encoder
         N = x_ctx.shape[1] // P
         return enc(patchify(full, fmask, P), stats)[:, N:N + H]
 
@@ -226,9 +270,20 @@ class Zemlya(nn.Module):
         return out
 
     # ------------------------------------------------------------------ utils
+    def export_for_inference(self) -> "Zemlya":
+        """Return a NEW eval-mode copy without the EMA target encoder; ``self`` is unchanged."""
+        ema, self.ema = self.ema, None
+        try:
+            out = copy.deepcopy(self)
+        finally:
+            self.ema = ema
+        return out.eval()
+
     def strip_for_inference(self) -> "Zemlya":
-        """Drop the EMA target encoder (only needed for training)."""
-        self.target_encoder = None
+        """Deprecated: drops the EMA in place. Use :meth:`export_for_inference`."""
+        warnings.warn("strip_for_inference() is deprecated; use export_for_inference()",
+                      DeprecationWarning, stacklevel=2)
+        self.ema = None
         return self
 
     def param_counts(self) -> Dict[str, int]:
@@ -237,6 +292,6 @@ class Zemlya(nn.Module):
                "forecast_head": n(self.forecast_head), "critic": n(self.critic),
                "policy_head": n(self.policy_head)}
         out["deployable"] = sum(out.values())
-        out["target_encoder(train only)"] = n(self.target_encoder) if self.target_encoder is not None else 0
+        out["target_encoder(train only)"] = n(self.ema) if self.ema is not None else 0
         out["total_in_training"] = out["deployable"] + out["target_encoder(train only)"]
         return out

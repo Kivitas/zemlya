@@ -94,10 +94,25 @@ class ZemlyaConfig:
 # Deployable (encoder + predictor + heads) sizes. See scripts/count_params.py.
 PRESETS = {
     # ~tens of MB: microcontrollers / edge / unit tests
-    "nano":  dict(d_model=256,  n_layers=6,  n_heads=4,  n_kv_heads=2, pred_d_model=192, pred_layers=3, pred_heads=4,  pred_kv_heads=2, head_hidden=128),
-    "micro": dict(d_model=512,  n_layers=8,  n_heads=8,  n_kv_heads=4, pred_d_model=384, pred_layers=4, pred_heads=6,  pred_kv_heads=3, head_hidden=256),
-    "small": dict(d_model=768,  n_layers=12, n_heads=12, n_kv_heads=4, pred_d_model=512, pred_layers=6, pred_heads=8,  pred_kv_heads=4, head_hidden=384),
-    "base":  dict(d_model=1024, n_layers=16, n_heads=16, n_kv_heads=4, pred_d_model=640, pred_layers=8, pred_heads=10, pred_kv_heads=5, head_hidden=512),
+    "nano": dict(
+        d_model=256, n_layers=6, n_heads=4, n_kv_heads=2,
+        pred_d_model=192, pred_layers=3, pred_heads=4, pred_kv_heads=2, head_hidden=128,
+    ),
+    "micro": dict(
+        d_model=512, n_layers=8, n_heads=8, n_kv_heads=4,
+        pred_d_model=384, pred_layers=4, pred_heads=6, pred_kv_heads=3, head_hidden=256,
+    ),
+    "small": dict(
+        d_model=768, n_layers=12, n_heads=12, n_kv_heads=4,
+        pred_d_model=512, pred_layers=6, pred_heads=8, pred_kv_heads=4, head_hidden=384,
+    ),
+    "base": dict(
+        d_model=1024, n_layers=16, n_heads=16, n_kv_heads=4,
+        pred_d_model=640, pred_layers=8, pred_heads=10, pred_kv_heads=5, head_hidden=512,
+    ),
     # upper bound of the Zemlya budget (<500M deployable)
-    "max":   dict(d_model=1280, n_layers=20, n_heads=20, n_kv_heads=4, pred_d_model=768, pred_layers=8, pred_heads=12, pred_kv_heads=4, head_hidden=640),
+    "max": dict(
+        d_model=1280, n_layers=20, n_heads=20, n_kv_heads=4,
+        pred_d_model=768, pred_layers=8, pred_heads=12, pred_kv_heads=4, head_hidden=640,
+    ),
 }

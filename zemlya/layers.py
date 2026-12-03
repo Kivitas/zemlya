@@ -1,9 +1,15 @@
 """Building blocks: RMSNorm, RoPE, grouped-query attention, SwiGLU, transformer stack."""
 from __future__ import annotations
 
+import functools
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+# SDPA gained native grouped-query support (`enable_gqa=`) in torch 2.5; older builds fall back to expand+reshape.
+_TORCH_MM = tuple(int(p) for p in torch.__version__.split("+")[0].split(".")[:2])
+_HAS_ENABLE_GQA = _TORCH_MM >= (2, 5)
 
 
 class RMSNorm(nn.Module):
@@ -22,6 +28,13 @@ def rope_cos_sin(seq_len: int, head_dim: int, base: float, device, dtype):
     inv = 1.0 / (base ** (torch.arange(0, head_dim, 2, device=device, dtype=torch.float32) / head_dim))
     freqs = torch.outer(torch.arange(seq_len, device=device, dtype=torch.float32), inv)
     return freqs.cos().to(dtype), freqs.sin().to(dtype)
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_rope(seq_len: int, head_dim: int, base: float, device, dtype, inference: bool):
+    # `inference` is part of the key: inference-mode tensors cannot be saved for backward,
+    # so a table built under torch.inference_mode() must never be reused in a training graph.
+    return rope_cos_sin(seq_len, head_dim, base, device, dtype)
 
 
 def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -49,12 +62,20 @@ class Attention(nn.Module):
         k = self.k(x).view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = self.v(x).view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
         if self.use_rope:
-            cos, sin = rope_cos_sin(T, self.head_dim, self.rope_base, x.device, q.dtype)
+            cos, sin = _cached_rope(T, self.head_dim, self.rope_base, x.device, q.dtype,
+                                    torch.is_inference_mode_enabled())
             q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
-        if self.n_kv_heads != self.n_heads:
-            rep = self.n_heads // self.n_kv_heads
-            k, v = k.repeat_interleave(rep, dim=1), v.repeat_interleave(rep, dim=1)
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=self.causal)
+        gqa = self.n_kv_heads != self.n_heads
+        if gqa and _HAS_ENABLE_GQA:
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=self.causal, enable_gqa=True)
+        else:
+            if gqa:
+                # query head h reads kv head h // rep (same mapping as repeat_interleave)
+                rep = self.n_heads // self.n_kv_heads
+                B_, _, _, D_ = k.shape
+                k = k.unsqueeze(2).expand(B_, self.n_kv_heads, rep, T, D_).reshape(B_, self.n_heads, T, D_)
+                v = v.unsqueeze(2).expand(B_, self.n_kv_heads, rep, T, D_).reshape(B_, self.n_heads, T, D_)
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=self.causal)
         return self.o(out.transpose(1, 2).reshape(B, T, -1))
 
 
