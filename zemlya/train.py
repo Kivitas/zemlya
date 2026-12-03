@@ -103,12 +103,12 @@ def main(argv=None):
             with amp():
                 _, vm = model(vb)
                 if z_ctx is None:
-                    z_ctx, _ = model.encode(vb["context"], vb.get("context_mask"))
+                    z_ctx, _, pm = model.encode(vb["context"], vb.get("context_mask"), return_mask=True)
                     acts = vb.get("actions")
                     if acts is None:
                         H = vb["future"].shape[1] // cfg.patch_len
                         acts = vb["context"].new_zeros(vb["context"].shape[0], H, cfg.action_dim)
-                    z_hat = model.imagine(z_ctx, acts)
+                    z_hat = model.imagine(z_ctx, acts, pm)
             for k, v in vm.items():
                 sums[k] = sums.get(k, 0.0) + v.item()
             n += 1

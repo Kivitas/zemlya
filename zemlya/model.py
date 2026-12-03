@@ -18,7 +18,7 @@ import torch.nn as nn
 
 from . import losses as L
 from .config import ZemlyaConfig
-from .encoder import ContextEncoder, normalize, patchify
+from .encoder import ContextEncoder, normalize, patch_validity, patchify
 from .heads import CriticHead, ForecastHead, PolicyHead
 from .predictor import LatentPredictor
 
@@ -70,20 +70,33 @@ class Zemlya(nn.Module):
         return self.ema
 
     # ------------------------------------------------------------------ encode / imagine
-    def encode(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None):
-        assert context.shape[1] % self.cfg.patch_len == 0, "context length must be a multiple of patch_len"
-        x, stats, mask = normalize(context, mask)
-        z = self.encoder(patchify(x, mask, self.cfg.patch_len), stats)
-        return z, stats
+    def _patch_mask(self, mask_in: Optional[torch.Tensor], mask: torch.Tensor) -> Optional[torch.Tensor]:
+        """Per-patch validity (B,N) bool, or None when the caller supplied no mask (fast unmasked path)."""
+        return None if mask_in is None else patch_validity(mask, self.cfg.patch_len)[0]
 
-    def imagine(self, z_ctx: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
-        return self.predictor(z_ctx, actions)
+    def encode(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *, return_mask: bool = False):
+        """-> (z, stats); with return_mask=True -> (z, stats, patch_mask) where patch_mask is (B,N) bool
+        (None if no mask was given). Pass patch_mask on to imagine()/score() as ``ctx_mask``."""
+        assert context.shape[1] % self.cfg.patch_len == 0, "context length must be a multiple of patch_len"
+        mask_in = mask
+        x, stats, mask = normalize(context, mask)
+        pm = self._patch_mask(mask_in, mask)
+        z = self.encoder(patchify(x, mask, self.cfg.patch_len), stats, pm)
+        return (z, stats, pm) if return_mask else (z, stats)
+
+    def encode_with_mask(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None):
+        return self.encode(context, mask, return_mask=True)
+
+    def imagine(self, z_ctx: torch.Tensor, actions: torch.Tensor,
+                ctx_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        return self.predictor(z_ctx, actions, ctx_mask)
 
     # ------------------------------------------------------------------ training
     def forward(self, batch: Dict[str, torch.Tensor]):
         cfg, P = self.cfg, self.cfg.patch_len
         ctx, fut = batch["context"], batch["future"]
         mask = batch.get("context_mask")
+        mask_in = mask
         B, H = ctx.shape[0], fut.shape[1] // P
         actions = batch.get("actions")
         has_actions = actions is not None
@@ -97,7 +110,8 @@ class Zemlya(nn.Module):
 
         x_ctx, stats, mask = normalize(ctx, mask)
         x_fut = (fut - stats.mean) / stats.std
-        z_ctx = self.encoder(patchify(x_ctx, mask, P), stats)
+        pm = self._patch_mask(mask_in, mask)
+        z_ctx = self.encoder(patchify(x_ctx, mask, P), stats, pm)
         N = z_ctx.shape[1]
 
         if self.ema is None:
@@ -106,9 +120,10 @@ class Zemlya(nn.Module):
         with torch.no_grad():
             full = torch.cat([x_ctx, x_fut], dim=1)
             fmask = torch.cat([mask, mask.new_ones(B, fut.shape[1])], dim=1)
-            z_tgt = self.ema(patchify(full, fmask, P), stats)[:, N:N + H]
+            fpm = None if pm is None else torch.cat([pm, pm.new_ones(B, H)], dim=1)
+            z_tgt = self.ema(patchify(full, fmask, P), stats, fpm)[:, N:N + H]
 
-        z_hat = self.predictor(z_ctx, actions)
+        z_hat = self.predictor(z_ctx, actions, pm)
 
         m: Dict[str, torch.Tensor] = {}
         m["latent"] = L.latent_loss(z_hat, z_tgt)
@@ -166,10 +181,10 @@ class Zemlya(nn.Module):
         """Quantile forecast in original units. Returns (B, horizon_steps, C, Q)."""
         cfg = self.cfg
         H = -(-horizon_steps // cfg.patch_len)
-        z_ctx, stats = self.encode(context, mask)
+        z_ctx, stats, pm = self.encode(context, mask, return_mask=True)
         if actions is None:
             actions = context.new_zeros(context.shape[0], H, cfg.action_dim)
-        q = self.forecast_head(self.imagine(z_ctx, actions))           # (B,H,P,C,Q)
+        q = self.forecast_head(self.imagine(z_ctx, actions, pm))           # (B,H,P,C,Q)
         q = q.reshape(q.shape[0], H * cfg.patch_len, cfg.channels, -1)
         q = q * stats.std.unsqueeze(-1) + stats.mean.unsqueeze(-1)
         return q[:, :horizon_steps]
@@ -183,6 +198,7 @@ class Zemlya(nn.Module):
         encoder when present; on an inference-only model (no EMA) it explicitly falls back to
         the online encoder, which gives slightly different (non-EMA) goal latents."""
         P = self.cfg.patch_len
+        mask_in = mask
         x_ctx, stats, mask = normalize(context, mask)
         x_goal = (goal_future - stats.mean) / stats.std
         B, H = context.shape[0], goal_future.shape[1] // P
@@ -190,18 +206,22 @@ class Zemlya(nn.Module):
         fmask = torch.cat([mask, mask.new_ones(B, goal_future.shape[1])], 1)
         enc = self.ema if self.ema is not None else self.encoder
         N = x_ctx.shape[1] // P
-        return enc(patchify(full, fmask, P), stats)[:, N:N + H]
+        pm = self._patch_mask(mask_in, mask)
+        fpm = None if pm is None else torch.cat([pm, pm.new_ones(B, H)], dim=1)
+        return enc(patchify(full, fmask, P), stats, fpm)[:, N:N + H]
 
     def score(self, z_ctx: torch.Tensor, actions: torch.Tensor,
               risk_aversion: float = 0.0, action_cost: float = 0.0,
               goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
-              pessimism: float = 1.0, return_uncertainty: bool = False):
+              pessimism: float = 1.0, return_uncertainty: bool = False,
+              ctx_mask: Optional[torch.Tensor] = None):
         """Score candidate action sequences purely in latent space (MuZero-style: imagined
         discounted rewards + terminal value). (B,N,D),(B,H,A) -> (B,)
           pessimism      penalizes critic-ensemble disagreement (epistemic uncertainty)
           risk_aversion  penalizes forecast quantile spread (aleatoric uncertainty)
-          goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost"""
-        z_hat = self.imagine(z_ctx, actions)
+          goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost
+          ctx_mask       (B,N) bool patch validity of z_ctx (padded latents are not attended)"""
+        z_hat = self.imagine(z_ctx, actions, ctx_mask)
         H = actions.shape[1]
         disc = self.cfg.gamma ** torch.arange(H, device=actions.device, dtype=z_hat.dtype)
         r = L.symexp(self.critic.reward(z_hat, actions))                    # (K,B,H)
@@ -226,10 +246,10 @@ class Zemlya(nn.Module):
             horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0):
         """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
         H = horizon_patches or self.cfg.max_horizon_patches
-        z_ctx, _ = self.encode(context, mask)
+        z_ctx, _, pm = self.encode(context, mask, return_mask=True)
         mean, _ = self.policy_head(z_ctx[:, -1], H, target_return)
         plan = mean.clamp(self.cfg.action_low, self.cfg.action_high)
-        score, unc = self.score(z_ctx, plan, pessimism=pessimism, return_uncertainty=True)
+        score, unc = self.score(z_ctx, plan, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
         return {"action": plan[:, 0], "plan": plan, "score": score, "uncertainty": unc, "mode": "policy"}
 
     @torch.no_grad()

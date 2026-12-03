@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -42,6 +43,16 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     return torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1)
 
 
+def _build_attn_mask(key_valid: torch.Tensor, causal: bool) -> torch.Tensor:
+    """(B,T) bool valid-keys -> (B,1,T,T) bool attention mask (True = may attend), optionally causal.
+    The diagonal is always kept so fully-masked (padded) query rows attend to themselves, never NaN."""
+    B, T = key_valid.shape
+    allow = key_valid.bool()[:, None, None, :].expand(B, 1, T, T)
+    if causal:
+        allow = allow & torch.ones(T, T, dtype=torch.bool, device=key_valid.device).tril()
+    return allow | torch.eye(T, dtype=torch.bool, device=key_valid.device)
+
+
 class Attention(nn.Module):
     """Multi-head attention with GQA + RoPE. `causal=False` for the predictor."""
 
@@ -56,7 +67,8 @@ class Attention(nn.Module):
         self.v = nn.Linear(dim, n_kv_heads * self.head_dim, bias=False)
         self.o = nn.Linear(n_heads * self.head_dim, dim, bias=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, key_padding_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """key_padding_mask:(B,T) bool, True = valid key. None keeps the unmasked fast path."""
         B, T, _ = x.shape
         q = self.q(x).view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         k = self.k(x).view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
@@ -66,8 +78,11 @@ class Attention(nn.Module):
                                     torch.is_inference_mode_enabled())
             q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
         gqa = self.n_kv_heads != self.n_heads
+        attn_kw = {"is_causal": self.causal}
+        if key_padding_mask is not None:
+            attn_kw = {"attn_mask": _build_attn_mask(key_padding_mask, self.causal)}
         if gqa and _HAS_ENABLE_GQA:
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=self.causal, enable_gqa=True)
+            out = F.scaled_dot_product_attention(q, k, v, enable_gqa=True, **attn_kw)
         else:
             if gqa:
                 # query head h reads kv head h // rep (same mapping as repeat_interleave)
@@ -75,7 +90,7 @@ class Attention(nn.Module):
                 B_, _, _, D_ = k.shape
                 k = k.unsqueeze(2).expand(B_, self.n_kv_heads, rep, T, D_).reshape(B_, self.n_heads, T, D_)
                 v = v.unsqueeze(2).expand(B_, self.n_kv_heads, rep, T, D_).reshape(B_, self.n_heads, T, D_)
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=self.causal)
+            out = F.scaled_dot_product_attention(q, k, v, **attn_kw)
         return self.o(out.transpose(1, 2).reshape(B, T, -1))
 
 
@@ -99,8 +114,8 @@ class Block(nn.Module):
         self.attn = Attention(dim, n_heads, n_kv_heads, causal, rope_base)
         self.ffn = SwiGLU(dim, ffn_mult)
 
-    def forward(self, x):
-        x = x + self.attn(self.n1(x))
+    def forward(self, x, key_padding_mask: Optional[torch.Tensor] = None):
+        x = x + self.attn(self.n1(x), key_padding_mask)
         return x + self.ffn(self.n2(x))
 
 
@@ -124,9 +139,9 @@ class Transformer(nn.Module):
             if m.bias is not None:
                 nn.init.zeros_(m.bias)
 
-    def forward(self, x):
+    def forward(self, x, key_padding_mask: Optional[torch.Tensor] = None):
         for b in self.blocks:
-            x = b(x)
+            x = b(x, key_padding_mask)
         return self.norm(x)
 
 
