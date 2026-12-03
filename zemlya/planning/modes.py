@@ -40,7 +40,7 @@ def act(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = N
     """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
     H = horizon_patches or model.cfg.max_horizon_patches
     z_ctx, _, pm = model.encode(context, mask, return_mask=True)
-    mean, _ = model.policy_head(z_ctx[:, -1], H, target_return)
+    mean, _ = model.policy_head(z_ctx, H, target_return, None, pm)
     pl = mean.clamp(model.cfg.action_low, model.cfg.action_high)
     sc, unc = score_actions(model, z_ctx, pl, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
     return {"action": pl[:, 0], "plan": pl, "score": sc, "uncertainty": unc, "mode": "policy"}

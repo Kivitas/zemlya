@@ -91,7 +91,7 @@ class PolicyObjective(Objective):
         keep = None
         if ctx.has_rewards:
             keep = torch.rand(ctx.B, device=ctx.device) >= ctx.cfg.return_dropout
-        mean, log_std = ctx.model.policy_head(ctx.zl, ctx.H, ctx.returns, keep)
+        mean, log_std = ctx.model.policy_head(ctx.zc, ctx.H, ctx.returns, keep, ctx.ctx_mask)
         m = gaussian_nll(mean, log_std, ctx.actions)
         return ctx.cfg.w_policy * m, {"policy": m}
 
@@ -115,7 +115,7 @@ class ImaginationObjective(Objective):
         with torch.no_grad():
             z_ctx = ctx.z_ctx.detach()
             zl = z_ctx[:, -1]
-            mean, _ = model.policy_head(zl, ctx.H, None)
+            mean, _ = model.policy_head(z_ctx, ctx.H, None, None, ctx.ctx_mask)
             a_img = mean.clamp(cfg.action_low, cfg.action_high)
             z_img = model.predictor(z_ctx, a_img)                                      # (B,H,D)
             zz = torch.cat([zl[:, None], z_img], 1)

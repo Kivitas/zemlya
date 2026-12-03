@@ -61,3 +61,21 @@ def score_long(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor, acti
     if action_cost > 0:
         total = total - action_cost * actions.pow(2).mean(dim=(1, 2))
     return total
+
+
+class _LongView:
+    """Read-only view of a model whose ``imagine`` is the chunked rollout (everything else delegates).
+    Lets ``planning.score.score`` score action sequences longer than ``max_horizon_patches``."""
+
+    def __init__(self, model: "Zemlya"):
+        self._m = model
+
+    def imagine(self, z_ctx, actions, ctx_mask=None):
+        return rollout_latents(self._m, z_ctx, actions, ctx_mask)
+
+    def __getattr__(self, name):
+        return getattr(self._m, name)
+
+
+def long_view(model: "Zemlya") -> "Zemlya":
+    return _LongView(model)  # type: ignore[return-value]

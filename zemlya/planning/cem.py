@@ -91,7 +91,7 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
 
     z_ctx, _, pm = model.encode(context, mask, return_mask=True)
     B = z_ctx.shape[0]
-    mean, log_std = model.policy_head(z_ctx[:, -1], H, target_return)               # amortized warm start
+    mean, log_std = model.policy_head(z_ctx, H, target_return, None, pm)               # amortized warm start
     pol_mean = mean.clamp(lo, hi)
     pol_log_std = log_std
     if init_plan is not None:                                          # MPC warm start (shifted last plan)

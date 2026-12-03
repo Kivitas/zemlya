@@ -76,6 +76,11 @@ class ForwardContext:
         return z if self.mode == "full" else z.detach()
 
     @property
+    def zc(self) -> torch.Tensor:
+        """All context latents seen by the decode heads (same stop-grad rule as :attr:`zl`)."""
+        return self.z_ctx if self.mode == "full" else self.z_ctx.detach()
+
+    @property
     def returns(self) -> Optional[torch.Tensor]:
         """Hindsight discounted return (B,), or None without rewards."""
         if not self.has_rewards:

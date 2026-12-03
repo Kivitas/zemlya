@@ -25,6 +25,7 @@ from .planning import modes as _modes
 from .planning.score import score as _score
 from .world.ema import EMA_PREFIX, EMATarget, remap_legacy_ema_keys
 from .world.predictor import LatentPredictor
+from .world.rollout import long_view, rollout_latents
 
 __all__ = ["Zemlya", "EMATarget", "EMA_PREFIX"]
 
@@ -165,16 +166,20 @@ class Zemlya(nn.Module):
     @torch.no_grad()
     def forecast(self, context: torch.Tensor, horizon_steps: int,
                  actions: Optional[torch.Tensor] = None, mask: Optional[torch.Tensor] = None):
-        """Quantile forecast in original units. Returns (B, horizon_steps, C, Q)."""
+        """Quantile forecast in original units. Returns (B, horizon_steps, C, Q).
+        Horizons beyond ``max_horizon_patches * patch_len`` use the chunked autoregressive rollout
+        (:mod:`zemlya.world.rollout`; errors compound); within the cap the path is unchanged."""
         cfg = self.cfg
         H = -(-horizon_steps // cfg.patch_len)
         z_ctx, stats, pm = self.encode(context, mask, return_mask=True)
         if actions is None:
             actions = context.new_zeros(context.shape[0], H, cfg.action_dim)
-        q = self.forecast_head(self.imagine(z_ctx, actions, pm))           # (B,H,P,C,Q)
+        q = self.forecast_head(rollout_latents(self, z_ctx, actions, pm))  # (B,H,P,C,Q)
         q = q.reshape(q.shape[0], H * cfg.patch_len, cfg.channels, -1)
         q = q * stats.std.unsqueeze(-1) + stats.mean.unsqueeze(-1)
         return q[:, :horizon_steps]
+
+    forecast_long = forecast
 
     # ------------------------------------------------------------------ decision
     @torch.no_grad()
@@ -201,10 +206,12 @@ class Zemlya(nn.Module):
               risk_aversion: float = 0.0, action_cost: float = 0.0,
               goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
               pessimism: float = 1.0, return_uncertainty: bool = False,
-              ctx_mask: Optional[torch.Tensor] = None) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+              ctx_mask: Optional[torch.Tensor] = None,
+              long: bool = False) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """Score candidate action sequences in latent space; see :func:`zemlya.planning.score.score`.
-        (B,N,D),(B,H,A) -> (B,) (or ``(score, uncertainty)`` with ``return_uncertainty``)."""
-        return _score(self, z_ctx, actions, risk_aversion, action_cost, goal_latents, goal_weight,
+        (B,N,D),(B,H,A) -> (B,) (or ``(score, uncertainty)`` with ``return_uncertainty``).
+        ``long=True`` allows H > max_horizon_patches via the chunked rollout (default off)."""
+        return _score(long_view(self) if long else self, z_ctx, actions, risk_aversion, action_cost, goal_latents, goal_weight,
                       pessimism, return_uncertainty, ctx_mask)
 
     # ---- three operating modes (cf. WHAM: world model / policy / both) --------------------

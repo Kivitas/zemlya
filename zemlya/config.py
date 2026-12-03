@@ -41,6 +41,10 @@ class ZemlyaConfig:
     critic_ensemble: int = 3       # reward/value ensemble -> epistemic uncertainty (pessimism)
     lam: float = 0.95              # lambda-return mixing for the value target (DreamerV3-style)
     return_dropout: float = 0.2    # drop return-conditioning of the policy this often (null token)
+    policy_pool: str = "last"      # policy head input: "last" (last context latent) | "attn" (learned-query cross-attention
+                                   # over ALL context latents; zero-init residual so it starts equal to "last")
+    policy_attn_layers: int = 1    # number of cross-attention pooling layers (policy_pool="attn")
+    policy_film: bool = False      # True: return conditioning is FiLM (zero-init scale/shift) instead of added to z_last
     decode_detach: bool = True     # legacy alias: False == decision_latent "full" (when decision_latent is "detach")
     decision_latent: str = "detach"  # "detach" | "predictor" | "full" | "branch" (see README)
     decision_grad_scale: float = 1.0  # branch mode: gradient scale into the predictor through the adapter
@@ -77,6 +81,7 @@ class ZemlyaConfig:
         if self.decision_latent == "detach" and not self.decode_detach:
             self.decision_latent = "full"      # old configs: decode_detach=False
         assert 0.0 <= self.decision_grad_scale <= 1.0
+        assert self.policy_pool in ("last", "attn") and self.policy_attn_layers >= 1
         assert self.action_cond in ("token", "film", "film_token")
         assert self.w_inverse >= 0.0 and self.w_contrast >= 0.0 and self.contrast_margin >= 0.0
         assert self.critic_dist in ("scalar", "twohot")
