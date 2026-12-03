@@ -45,6 +45,25 @@ class Zemlya(nn.Module):
         self.forecast_head = ForecastHead(cfg)
         self.critic = CriticHead(cfg)
         self.policy_head = PolicyHead(cfg)
+        self._step = 0
+        self.register_buffer("ret_scale", torch.zeros(()), persistent=False)
+
+    @property
+    def step(self) -> int:
+        """Training step, as last reported via :meth:`set_step` (gates the imagination objective)."""
+        return self._step
+
+    def set_step(self, n: int) -> None:
+        self._step = int(n)
+
+    @torch.no_grad()
+    def update_return_scale(self, value: float, decay: float) -> None:
+        """EMA of the imagined-return percentile range (first update initializes it)."""
+        if not (value == value) or value in (float("inf"), float("-inf")):
+            return
+        cur = self.ret_scale
+        self.ret_scale.copy_(torch.tensor(value, dtype=cur.dtype) if cur.item() == 0.0
+                             else decay * cur + (1 - decay) * value)
 
     @property
     def target_encoder(self) -> Optional[EMATarget]:
@@ -109,9 +128,15 @@ class Zemlya(nn.Module):
             z_tgt = self.ema(patchify(full, fmask, P), stats, fpm)[:, N:N + H]
 
         z_hat = self.predictor(z_ctx, actions, pm)
+        z_hat_dec = None
+        if cfg.decision_latent in ("predictor", "branch"):
+            # decision-loss path: same predictor, encoder output stop-grad -> no decision gradient
+            # reaches the encoder (the JEPA pass above keeps its own gradient path)
+            z_hat_dec = self.predictor(z_ctx.detach(), actions, pm)
 
         fc = ForwardContext(model=self, cfg=cfg, batch=batch, z_ctx=z_ctx, z_hat=z_hat, z_tgt=z_tgt,
-                            x_fut=x_fut, actions=actions, has_actions=has_actions, rewards=batch.get("rewards"))
+                            x_fut=x_fut, actions=actions, has_actions=has_actions, rewards=batch.get("rewards"),
+                            z_hat_dec=z_hat_dec)
         loss: Optional[torch.Tensor] = None
         m: Dict[str, torch.Tensor] = {}
         for obj in self.objectives:
@@ -129,6 +154,7 @@ class Zemlya(nn.Module):
         if self.ema is None:
             raise RuntimeError("no EMA target (inference-only model)")
         self.ema.update(self.encoder, momentum)
+        self.critic.update_value_target(self.cfg.critic_ema)
 
     # ------------------------------------------------------------------ prediction
     @torch.no_grad()

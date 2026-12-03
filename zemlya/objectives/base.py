@@ -23,6 +23,7 @@ class ForwardContext:
     actions: torch.Tensor            # (B,H,A) real actions, or zeros in the passive regime
     has_actions: bool
     rewards: Optional[torch.Tensor] = None
+    z_hat_dec: Optional[torch.Tensor] = None   # predictor re-run on stop-grad z_ctx ("predictor"/"branch" modes)
 
     @property
     def B(self) -> int:
@@ -41,15 +42,37 @@ class ForwardContext:
         return self.has_actions and self.rewards is not None
 
     @property
+    def mode(self) -> str:
+        return self.cfg.decision_latent
+
+    @property
+    def route(self) -> bool:
+        """Critic heads route gradients through the decision adapter (branch mode)."""
+        return self.mode == "branch"
+
+    @property
     def zh(self) -> torch.Tensor:
-        """Predicted latents seen by the decode heads (stop-grad when ``cfg.decode_detach``)."""
-        return self.z_hat.detach() if self.cfg.decode_detach else self.z_hat
+        """Predicted latents seen by the forecast head. Stop-grad for "detach"/"branch" (JEPA latent stays
+        pure); "predictor": gradient reaches the predictor but not the encoder; "full": everywhere."""
+        if self.mode == "full":
+            return self.z_hat
+        if self.mode == "predictor" and self.z_hat_dec is not None:
+            return self.z_hat_dec
+        return self.z_hat.detach()
+
+    @property
+    def zh_critic(self) -> torch.Tensor:
+        """Predicted latents seen by reward/value. Branch mode feeds the (encoder-isolated) predictor
+        output; ``critic.decision_latent(route=True)`` then limits the gradient to the adapter path."""
+        if self.mode == "branch" and self.z_hat_dec is not None:
+            return self.z_hat_dec
+        return self.zh
 
     @property
     def zl(self) -> torch.Tensor:
         """Last context latent seen by the decode heads."""
         z = self.z_ctx[:, -1]
-        return z.detach() if self.cfg.decode_detach else z
+        return z if self.mode == "full" else z.detach()
 
     @property
     def returns(self) -> Optional[torch.Tensor]:

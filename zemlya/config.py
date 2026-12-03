@@ -38,7 +38,16 @@ class ZemlyaConfig:
     critic_ensemble: int = 3       # reward/value ensemble -> epistemic uncertainty (pessimism)
     lam: float = 0.95              # lambda-return mixing for the value target (DreamerV3-style)
     return_dropout: float = 0.2    # drop return-conditioning of the policy this often (null token)
-    decode_detach: bool = True     # heads read stop-grad latents -> JEPA stays pure
+    decode_detach: bool = True     # legacy alias: False == decision_latent "full" (when decision_latent is "detach")
+    decision_latent: str = "detach"  # "detach" | "predictor" | "full" | "branch" (see README)
+    decision_grad_scale: float = 1.0  # branch mode: gradient scale into the predictor through the adapter
+    decision_hidden: int = 0       # branch adapter hidden width (0 -> head_hidden)
+    critic_dist: str = "scalar"    # "scalar" (symlog MSE) | "twohot" (DreamerV3 categorical over symlog bins)
+    critic_bins: int = 41          # twohot bins on a symlog axis [-8, 8]
+    imagination_weight: float = 0.0  # >0: DreamerV3-style imagined lambda-return value loss (0 = off)
+    imagination_start_step: int = 500  # imagination loss is off until model.set_step(n) reaches this
+    critic_ema: float = 0.98       # decay of the slow value-target copy used by imagination
+    imagination_ret_decay: float = 0.99  # decay of the running return-scale (5-95 percentile range)
 
     # ---- training ------------------------------------------------------
     ema_start: float = 0.996
@@ -58,6 +67,12 @@ class ZemlyaConfig:
     def __post_init__(self):
         self.quantiles = tuple(self.quantiles)
         assert self.regularizer in ("vicreg", "sigreg")
+        assert self.decision_latent in ("detach", "predictor", "full", "branch")
+        if self.decision_latent == "detach" and not self.decode_detach:
+            self.decision_latent = "full"      # old configs: decode_detach=False
+        assert 0.0 <= self.decision_grad_scale <= 1.0
+        assert self.critic_dist in ("scalar", "twohot")
+        assert self.critic_bins >= 3 and self.imagination_weight >= 0.0
         assert self.context_len % self.patch_len == 0, "context_len must be a multiple of patch_len"
         assert self.d_model % self.n_heads == 0 and self.n_heads % self.n_kv_heads == 0
         assert self.pred_d_model % self.pred_heads == 0 and self.pred_heads % self.pred_kv_heads == 0

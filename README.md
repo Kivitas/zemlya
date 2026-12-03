@@ -37,7 +37,13 @@ decision = policy | CEM | auto; score = sum gamma^h r_h + gamma^H V(z_H) - pessi
 Why this suits small models:
 - **One encoder pass per decision**; candidates only touch the narrow predictor (~15-20% of params).
 - **No autoregressive decoding** -- all H future latents are predicted in parallel.
-- **Heads read stop-grad latents** (`decode_detach`), so the JEPA objective stays pure.
+- **Heads read stop-grad latents** by default (`decision_latent="detach"`; legacy `decode_detach=False` maps to `"full"`), so the JEPA objective stays pure.
+
+| Config flag (default) | Effect |
+|---|---|
+| `decision_latent` (`"detach"`) | `"predictor"`: reward/value/forecast grads reach the predictor, not the encoder; `"full"`: everywhere; `"branch"`: zero-init residual adapter on z for reward/value, grads reach the predictor only through it, scaled by `decision_grad_scale` (1.0) |
+| `critic_dist` (`"scalar"`) | `"twohot"`: reward/value as two-hot categorical over `critic_bins` (41) symlog bins in [-8, 8]; `reward()`/`value()` still return scalar symlog expectations |
+| `imagination_weight` (`0.0`) | >0: imagined lambda-return value loss with EMA value target (`critic_ema` 0.98) and return-scale normalization, active from `imagination_start_step` (call `model.set_step(n)`; the train loop does) |
 - **Anti-collapse**: EMA target + VICReg variance/covariance terms.
 - **Risk-aware**: forecast quantile spread penalizes uncertain plans (`risk_aversion`).
 - GQA, RoPE, RMSNorm, SwiGLU; instance norm with level/scale fed back as a token bias.

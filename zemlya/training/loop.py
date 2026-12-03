@@ -137,6 +137,7 @@ def main(argv=None):
             args.lr * 0.5 * (1 + math.cos(math.pi * (step - args.warmup) / max(1, args.steps - args.warmup)))
         for g in opt.param_groups:
             g["lr"] = lr
+        model.set_step(step)
         with amp():
             loss, m = model(batch)
         opt.zero_grad(set_to_none=True)
