@@ -1,0 +1,1 @@
+| baseline_linear | linear | 0.2975 | 0.3491 | 0.2188 | 0.2610 | 0.3272 | 0.3250 | plan-policy +0.0661 [+0.0444, +0.0919] | train 246s | val {"latent": 0.4913, "var": 0.0757, "cov": 6.7645, "forecast": 0.24, "reward": 0.0013, "value": 0.3155, "policy": -0.6787, "loss": 0.7158} |

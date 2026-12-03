@@ -1,0 +1,1 @@
+| baseline_nonlinear | nonlinear | 0.3032 | 0.4101 | 0.2642 | 0.3038 | 0.4423 | 0.4253 | plan-policy +0.1386 [+0.1155, +0.1631] | train 432s | val {"latent": 0.4809, "var": 0.0805, "cov": 7.054, "forecast": 0.325, "reward": 0.0059, "value": 0.0022, "policy": -0.0003, "loss": 1.1765} |
