@@ -17,7 +17,7 @@ import torch.nn as nn
 
 from . import losses as L
 from .config import ZemlyaConfig
-from .encoder import ContextEncoder, Stats, normalize, patchify
+from .encoder import ContextEncoder, normalize, patchify
 from .heads import CriticHead, ForecastHead, PolicyHead
 from .predictor import LatentPredictor
 
