@@ -144,3 +144,18 @@ Phase 0 and Phase 1 first (about 1 week together), then Phase 2, then Phase 3 wi
 ## 8. First concrete step
 
 Phase 0.1 and 0.2: the benchmark suite and multi-seed evaluator. Nothing else should change until the baseline table exists.
+
+## 9. Outcome (2026-12-04)
+
+| Phase | Status |
+|---|---|
+| 0 measurement | Done: 4 benchmark tasks, paired multi-seed evaluator, diagnostics, validation/resume, tests, CI |
+| 1 correctness | Done: missing-actions fix, EMATarget split, attention padding mask, RoPE cache, single-source presets |
+| 2 restructure | Done: subpackages, pluggable objectives, golden-output and legacy-checkpoint tests |
+| 3 planner | **Gate not met.** Diagnosed (action-insensitive predictor, noisy value head, CEM exploitation); flags and planner options added default-off; plan beats policy only with fully random logged actions on linear |
+| 3 deferred | 3.5 finer action granularity, 3.8 calibrated uncertainty for `auto` |
+| 4 forecasting | Done except 2k/4k context, channel-count generalisation, `small` preset study; calibration gate met |
+| 5 production | Done: ONNX/int8/compile export, latency benchmark, tabular adapter, docs, changelog, version 0.2.0; planner half precision unsupported |
+| 6 stretch | Not started; the Phase 3 diagnostic points at the predictor's action sensitivity, which would be the first thing to attack with a recurrent rollout model |
+
+Caveat on all results: single training seed per arm, nano preset, synthetic tasks.

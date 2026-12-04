@@ -105,22 +105,35 @@ configs/*.json presets    benchmarks/ scripts/ tests/ (tests/test_golden.py pins
 
 ## Limits
 
-Reference architecture; the synthetic task is a smoke test, not a benchmark. Horizon is capped at
-`max_horizon_patches` (no autoregressive extension yet); padding is masked in normalization but not in attention.
+Reference architecture, validated only on small synthetic tasks (`benchmarks/`). Horizon beyond `max_horizon_patches`
+is available through chunked rollout (`forecast`, `score(long=True)`) but was not trained for it. Padding is now masked
+in attention (contexts must be left-padded). Half precision is not supported by the planner (fp32 candidates).
 
 ## Evaluation so far (honest)
-`python scripts/eval_control.py --ckpt runs/zemlya/zemlya.pt` runs a closed loop on the synthetic regulation task
-(nano, 2500 steps, CPU, state shocked at decision time; mean x^2, lower is better):
+Closed-loop results from `python -m benchmarks.run_experiment` (nano, context 128, 1500 steps, 1 training seed,
+8 eval seeds x 32 paired episodes, cost lower is better; full tables and caveats in `docs/results/`):
 
-| zero action | random | Zemlya policy | Zemlya CEM plan | auto |
-|---:|---:|---:|---:|---:|
-| 0.418 | 0.483 | **0.376** | 0.444 | 0.438 |
+| task | zero | policy | CEM plan | behaviour (data) |
+|---|---:|---:|---:|---:|
+| linear | 0.298 | **0.261** | 0.327 | 0.219 |
+| nonlinear | 0.303 | 0.304 | 0.442 | 0.264 |
 
-The policy mode beats doing nothing by ~10%; **the CEM planner does not yet beat the baselines** on this tiny model
-and task: the world model learns the sign of the action effect but the reward/value heads are too coarse to rank
-nearby plans. A first version of this benchmark was ill-posed (logged expert worse than zero action), and the value
-bootstrap diverged to NaN until `symexp` was clamped. Treat the planner as unproven; try larger presets, longer
-training, and real data before relying on it.
+**The planner is still unproven.** Diagnosis (`docs/results/planner_diagnosis.md`): the predictor barely responds to the
+action (cosine with the true action-induced latent change 0.19 linear / 0.01 nonlinear), the value head is noisy and
+dominates the score, and CEM exploits the resulting errors. What was tried:
+
+- Model flags (two-hot critic, decision-latent branch, imagination training, attention policy head): none beats the policy.
+- Planner-only options (pessimism, horizon, gradient refinement, trust region): only trust-region variants match the
+  policy, by staying close to it.
+- Action-sensitivity fixes: with fully random logged actions plan beats the policy on linear (-0.013 to -0.025), but that
+  policy itself degrades, so absolute cost is still no better than the baseline policy. Nonlinear stays unsolved.
+
+Forecasting (`docs/results/forecast_study.md`): quantile coverage is within 5 points of nominal on the synthetic forecast
+task; `decision_latent="full"` gave a lower pinball loss than the default `"detach"` on two seeds; VICReg stays the default.
+Deployment numbers (CPU, nano, B=1): forecast ~5 ms, policy ~5 ms, CEM plan (128x3) ~130 ms; see `docs/DEPLOY.md`.
+
+All new options (`action_cond`, `w_inverse`, `w_contrast`, `critic_dist`, `decision_latent`, `imagination_weight`,
+`policy_pool`, planner trust-region options) default to the previous behaviour; a golden-output test guards that.
 
 ## Sources consulted
 - [Microsoft WHAM/Muse](https://www.microsoft.com/en-us/research/?p=1122837), [DreamerV3](https://arxiv.org/html/2301.04104v2), [FORL](https://arxiv.org/abs/2512.01987)
