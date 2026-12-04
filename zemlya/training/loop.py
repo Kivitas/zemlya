@@ -49,7 +49,7 @@ def main(argv=None):
 
     ds = (ArrayDataset.from_npz(args.npz) if args.npz else
           SyntheticControlDataset(100_000, cfg.context_len, args.horizon_patches, cfg.patch_len,
-                                  cfg.channels, cfg.action_dim, args.seed))
+                                  cfg.channels, cfg.action_dim, args.seed, cfg.actions_per_patch))
     train_ds, val_ds = ds, None
     if args.val_frac > 0:
         perm = torch.randperm(len(ds), generator=torch.Generator().manual_seed(args.seed)).tolist()
@@ -107,7 +107,7 @@ def main(argv=None):
                     acts = vb.get("actions")
                     if acts is None:
                         H = vb["future"].shape[1] // cfg.patch_len
-                        acts = vb["context"].new_zeros(vb["context"].shape[0], H, cfg.action_dim)
+                        acts = vb["context"].new_zeros(vb["context"].shape[0], H * cfg.actions_per_patch, cfg.action_dim)
                     z_hat = model.imagine(z_ctx, acts, pm)
             for k, v in vm.items():
                 sums[k] = sums.get(k, 0.0) + v.item()

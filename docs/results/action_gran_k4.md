@@ -1,0 +1,1 @@
+| action_gran_k4 | linear | 0.2775 | 0.3011 | 0.2114 | 0.2720 | 0.2745 | 0.2720 | plan-policy +0.0025 [-0.0012, +0.0060] | train 149s | val {"latent": 0.5228, "var": 0.0788, "cov": 6.9832, "forecast": 0.2336, "reward": 0.0003, "value": 0.0009, "policy": -0.7259, "loss": 0.3897} |

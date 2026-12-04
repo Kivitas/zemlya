@@ -63,7 +63,7 @@ class _ForecastWrapper(nn.Module):
 
 def export_onnx(model: Zemlya, path: str, *, horizon_patches: int = 4, batch: int = 1,
                 opset: int = 23) -> Dict[str, Any]:
-    """Export the encode+forecast path with fixed shapes: inputs ``context (B,T,C)``, ``actions (B,H,A)``,
+    """Export the encode+forecast path with fixed shapes: inputs ``context (B,T,C)``, ``actions (B,H*k,A)``,
     output ``quantiles (B,H*P,C,Q)``. Raises :class:`OnnxUnavailable` if the ``onnx`` package is missing
     or the graph cannot be exported (the legacy TorchScript exporter cannot
     convert grouped-query SDPA, so the dynamo exporter with opset >= 23 is used). Returns {path, inputs, example_inputs, reference}."""
@@ -76,7 +76,7 @@ def export_onnx(model: Zemlya, path: str, *, horizon_patches: int = 4, batch: in
     inf = _inference_copy(model)
     wrap = _ForecastWrapper(inf, horizon_patches).eval()
     ctx = torch.randn(batch, cfg.context_len, cfg.channels)
-    act = torch.zeros(batch, horizon_patches, cfg.action_dim)
+    act = torch.zeros(batch, horizon_patches * cfg.actions_per_patch, cfg.action_dim)
     try:
         with torch.no_grad():
             ref = wrap(ctx, act)

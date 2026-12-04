@@ -51,7 +51,7 @@ class Zemlya(nn.Module):
         # action-sensitivity auxiliary head: created only when enabled (default model is unchanged)
         self.inverse_head: Optional[nn.Module] = None
         if cfg.w_inverse > 0:
-            self.inverse_head = MLP(2 * cfg.d_model, cfg.head_hidden, cfg.action_dim)
+            self.inverse_head = MLP(2 * cfg.d_model, cfg.head_hidden, cfg.action_dim * cfg.actions_per_patch)
         self._step = 0
         self.register_buffer("ret_scale", torch.zeros(()), persistent=False)
 
@@ -103,7 +103,7 @@ class Zemlya(nn.Module):
     def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """Training pass: encode context, build EMA targets, predict, then apply ``self.objectives``.
 
-        batch: context (B,T,C), future (B,H*P,C), optional actions (B,H,A), rewards (B,H), context_mask (B,T).
+        batch: context (B,T,C), future (B,H*P,C), optional actions (B,H*k,A), k = cfg.actions_per_patch, rewards (B,H), context_mask (B,T).
         Returns (total loss, metrics dict that includes the total under 'loss')."""
         cfg, P = self.cfg, self.cfg.patch_len
         ctx, fut = batch["context"], batch["future"]
@@ -117,7 +117,7 @@ class Zemlya(nn.Module):
             # JEPA latent / regularizer / forecast losses (the forecast is then a passive,
             # no-action forecast). Reward, value and policy need real actions and are NOT
             # trained on these fabricated zeros.
-            actions = ctx.new_zeros(B, H, cfg.action_dim)
+            actions = ctx.new_zeros(B, H * cfg.actions_per_patch, cfg.action_dim)
 
         x_ctx, stats, mask = normalize(ctx, mask)
         x_fut = (fut - stats.mean) / stats.std
@@ -174,7 +174,7 @@ class Zemlya(nn.Module):
         H = -(-horizon_steps // cfg.patch_len)
         z_ctx, stats, pm = self.encode(context, mask, return_mask=True)
         if actions is None:
-            actions = context.new_zeros(context.shape[0], H, cfg.action_dim)
+            actions = context.new_zeros(context.shape[0], H * cfg.actions_per_patch, cfg.action_dim)
         q = self.forecast_head(rollout_latents(self, z_ctx, actions, pm))  # (B,H,P,C,Q)
         q = q.reshape(q.shape[0], H * cfg.patch_len, cfg.channels, -1)
         q = q * stats.std.unsqueeze(-1) + stats.mean.unsqueeze(-1)

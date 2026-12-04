@@ -23,22 +23,25 @@ def boot_ci(x, n_boot=2000, seed=0):
 
 
 def make_policy(name, model, seed, horizon, pessimism=1.0, action_cost=0.0, num_samples=128, iters=3, unc=0.05):
-    """Returns f(env) -> action (n, A)."""
+    """Returns f(env) -> action (n, A); with ``cfg.actions_per_patch`` k > 1: the first patch's k actions (n, k, A)
+    (open loop over the patch; 'behaviour' is a closed-loop callable re-evaluated every patch_len/k steps)."""
     rng = np.random.default_rng([seed, 99])
     plan_kw = dict(horizon_patches=horizon, num_samples=num_samples, iters=iters, pessimism=pessimism, action_cost=action_cost)
     T = model.cfg.context_len if model is not None else None
+    k = model.cfg.actions_per_patch if model is not None else 1
+    first = (lambda o: o["action"].numpy()) if k == 1 else (lambda o: o["plan"][:, :k].numpy())   # noqa: E731
     if name == "zero":
-        return lambda e: np.zeros((e.n, e.A))
+        return lambda e: np.zeros((e.n, e.A)) if k == 1 else np.zeros((e.n, k, e.A))
     if name == "random":
-        return lambda e: rng.uniform(-1, 1, (e.n, e.A))
+        return lambda e: rng.uniform(-1, 1, (e.n, e.A) if k == 1 else (e.n, k, e.A))
     if name == "behaviour":
-        return lambda e: e.behaviour(e.x[-1])
+        return (lambda e: e.behaviour(e.x[-1])) if k == 1 else (lambda e: e.behaviour)
     if name == "policy":
-        return lambda e: model.decide(e.obs(T), mode="policy", horizon_patches=horizon)["action"].numpy()
+        return lambda e: first(model.decide(e.obs(T), mode="policy", horizon_patches=horizon))
     if name == "plan":
-        return lambda e: model.decide(e.obs(T), mode="plan", **plan_kw)["action"].numpy()
+        return lambda e: first(model.decide(e.obs(T), mode="plan", **plan_kw))
     if name == "auto":
-        return lambda e: model.decide(e.obs(T), mode="auto", uncertainty_threshold=unc, **plan_kw)["action"].numpy()
+        return lambda e: first(model.decide(e.obs(T), mode="auto", uncertainty_threshold=unc, **plan_kw))
     raise KeyError(name)
 
 
@@ -49,7 +52,7 @@ def run_control(model, task, policies=POLICIES, seeds=(0,), episodes=32, steps=6
     for name in policies:
         costs = []
         for s in seeds:
-            env = make_env(task, P)
+            env = make_env(task, P, k=cfg.actions_per_patch)
             env.reset(episodes, s, cfg.context_len, shock)
             torch.manual_seed(s)                                   # planner sampling is deterministic too
             f = make_policy(name, model, s, horizon or env.horizon, **kw)

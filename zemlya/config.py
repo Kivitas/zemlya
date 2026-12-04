@@ -14,6 +14,7 @@ class ZemlyaConfig:
     channels: int = 1              # observed series / state channels
     action_dim: int = 1            # continuous action vector size (one-hot discrete actions)
     max_horizon_patches: int = 8   # how many future patches the predictor can imagine
+    actions_per_patch: int = 1     # k: sub-patch action granularity; actions are (B, H*k, A), k per patch (1 = one action per patch)
     action_low: float = -1.0
     action_high: float = 1.0
 
@@ -88,6 +89,8 @@ class ZemlyaConfig:
         assert 0.0 <= self.decision_grad_scale <= 1.0
         assert self.policy_pool in ("last", "attn") and self.policy_attn_layers >= 1
         assert self.world_model in ("oneshot", "stepwise") and self.w_tf >= 0.0 and self.w_free >= 0.0
+        assert self.actions_per_patch >= 1 and self.patch_len % self.actions_per_patch == 0, \
+            "actions_per_patch must divide patch_len"
         assert self.action_cond in ("token", "film", "film_token")
         assert self.w_inverse >= 0.0 and self.w_contrast >= 0.0 and self.contrast_margin >= 0.0
         assert self.critic_dist in ("scalar", "twohot")

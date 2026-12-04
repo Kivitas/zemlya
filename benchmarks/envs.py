@@ -5,6 +5,10 @@
     o = env.obs(T)                                 # (n, T, C) float32 torch tensor (last T states)
     cost = env.step(action)                        # action (n, A) in [-1, 1] -> per-episode cost (n,), one patch
 
+Sub-patch actions (``make_env(..., k=4)``, k | patch_len, no delay): ``step`` also takes (n, k, A) (piecewise constant over
+patch_len/k steps) or a callable ``f(x)->(n, A)`` re-evaluated every patch_len/k steps (closed loop); the logged
+behaviour policy then re-decides every patch_len/k steps and datasets have actions (N, H*k, A). k=1 is unchanged.
+
 Process noise comes from an rng that no policy touches, so a given (n, seed) replays the *same*
 episodes for every policy (paired evaluation). Tasks: linear, nonlinear, delayed, forecast."""
 from __future__ import annotations
@@ -21,8 +25,9 @@ class Env:
     horizon = 2        # default planning horizon (patches) for evaluation
     act_pen = 0.0      # cost += act_pen * mean(u^2)
 
-    def __init__(self, patch_len: int = 32):
-        self.P = patch_len
+    def __init__(self, patch_len: int = 32, k: int = 1):
+        assert k >= 1 and patch_len % k == 0 and (k == 1 or self.delay == 0), "k must divide patch_len; no delay for k>1"
+        self.P, self.k = patch_len, k
 
     # ---- subclass hooks -------------------------------------------------------------------
     def _setup(self, r, n):
@@ -47,7 +52,7 @@ class Env:
         self.q = [np.zeros((n, self.A)) for _ in range(self.delay)]
         self.x = [self._x0(r)]
         for _ in range(warm_steps // self.P):                    # logged history under the behaviour policy
-            self._run(self.behaviour(self.x[-1]))
+            self._behave()
         self.x[-1] = self.x[-1] + shock * r.normal(0, 1, (n, self.C))   # disturbance at decision time
         return np.stack(self.x, 1).astype(np.float32)
 
@@ -56,7 +61,45 @@ class Env:
         g = np.einsum("nc,nac->na", x, self.B) / (np.sqrt((self.B ** 2).sum(-1)) + 1e-6)
         return np.clip(-self.gain * g + self.expl * self.br.normal(0, 1, (self.n, self.A)), -1, 1)
 
+    def _behave(self, er=None, random_frac=0.0):
+        """One patch under the (optionally random-mixed) behaviour policy -> (actions (n,A) | (n,k,A), cost (n,))."""
+        def pick():
+            u = self.behaviour(self.x[-1])
+            if er is not None:
+                use = er.random((self.n, 1)) < random_frac
+                u = np.where(use, er.uniform(-1, 1, (self.n, self.A)), u)
+            return u
+        if self.k == 1:
+            u = pick()
+            return u, self._run(u)
+        s, us = len(self.x), []
+        for _ in range(self.k):
+            u = np.clip(pick(), -1, 1)
+            us.append(u)
+            for _ in range(self.P // self.k):
+                self.x.append(self._f(self.x[-1], u, self.t))
+                self.t += 1
+        us = np.stack(us, 1)
+        xs = np.array(self.x[s:])
+        return us, (self.w * xs ** 2).mean((0, 2)) + self.act_pen * (us ** 2).mean((1, 2))
+
+    def _run_sub(self, u):
+        """k > 1 execution: u (n,k,A) piecewise constant, or a callable x -> (n,A) re-evaluated every P/k steps."""
+        s, us = len(self.x), []
+        for j in range(self.k):
+            uj = u(self.x[-1]) if callable(u) else u[:, j]
+            uj = np.clip(np.asarray(uj, dtype=np.float64).reshape(self.n, self.A), -1, 1)
+            us.append(uj)
+            for _ in range(self.P // self.k):
+                self.x.append(self._f(self.x[-1], uj, self.t))
+                self.t += 1
+        us = np.stack(us, 1)
+        xs = np.array(self.x[s:])
+        return (self.w * xs ** 2).mean((0, 2)) + self.act_pen * (us ** 2).mean((1, 2))
+
     def _run(self, u):
+        if self.k > 1:
+            return self._run_sub(u)
         u = np.clip(np.asarray(u, dtype=np.float64).reshape(self.n, self.A), -1, 1)
         u_eff = u
         if self.delay:
@@ -86,14 +129,11 @@ class Env:
         start = len(self.x)
         er = np.random.default_rng([seed, 3]) if random_frac > 0 else None   # separate stream: default data unchanged
         for _ in range(horizon_patches):
-            u = self.behaviour(self.x[-1])
-            if er is not None:
-                use = er.random((self.n, 1)) < random_frac
-                u = np.where(use, er.uniform(-1, 1, (self.n, self.A)), u)
-            acts.append(u)
-            rew.append(-self._run(u))
+            u, cost = self._behave(er, random_frac)
+            acts.append(u[:, None] if self.k == 1 else u)
+            rew.append(-cost)
         fut = np.stack(self.x[start:], 1).astype(np.float32)
-        return ArrayDataset(context=ctx, future=fut, actions=np.stack(acts, 1).astype(np.float32),
+        return ArrayDataset(context=ctx, future=fut, actions=np.concatenate(acts, 1).astype(np.float32),
                             rewards=np.stack(rew, 1).astype(np.float32))
 
 
@@ -177,7 +217,9 @@ class Forecast(Env):
 TASKS = {"linear": Linear, "nonlinear": Nonlinear, "delayed": Delayed, "forecast": Forecast}
 
 
-def make_env(task: str, patch_len: int = 32, channels: int = 1) -> Env:
+def make_env(task: str, patch_len: int = 32, channels: int = 1, k: int = 1) -> Env:
     if task not in TASKS:
         raise KeyError(f"unknown task {task!r}; choose from {list(TASKS)}")
-    return Forecast(patch_len, channels) if task == "forecast" else TASKS[task](patch_len)
+    if task == "forecast":
+        return Forecast(patch_len, channels)
+    return TASKS[task](patch_len, k) if k > 1 else TASKS[task](patch_len)

@@ -7,7 +7,7 @@ from torch.utils.data import Dataset
 
 
 class ArrayDataset(Dataset):
-    """context:(N,T,C) future:(N,H*P,C) [actions:(N,H,A)] [rewards:(N,H)] [context_mask:(N,T)]"""
+    """context:(N,T,C) future:(N,H*P,C) [actions:(N,H*k,A)] [rewards:(N,H)] [context_mask:(N,T)]"""
 
     KEYS = ("context", "future", "actions", "rewards", "context_mask")
 

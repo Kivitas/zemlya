@@ -25,7 +25,7 @@ def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
           ctx_mask: Optional[torch.Tensor] = None,
           value_weight: float = 1.0) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
     """Score candidate action sequences purely in latent space (MuZero-style: imagined
-    discounted rewards + terminal value). (B,N,D),(B,H,A) -> (B,)
+    discounted rewards + terminal value). (B,N,D),(B,H*k,A) -> (B,)  (k = cfg.actions_per_patch)
       pessimism      penalizes critic-ensemble disagreement (epistemic uncertainty)
       risk_aversion  penalizes forecast quantile spread (aleatoric uncertainty)
       goal_latents   (B,H,D) adds a JEPA-WM-style latent-distance tracking cost
@@ -35,7 +35,7 @@ def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
     # network passes run in the latents' dtype (bf16/fp16 models); scores, bounds and penalties stay fp32
     a_net = actions.to(z_ctx.dtype)
     z_hat = model.imagine(z_ctx, a_net, ctx_mask)
-    H = actions.shape[1]
+    H = actions.shape[1] // cfg.actions_per_patch                       # patches (actions are (B,H*k,A))
     disc = cfg.gamma ** torch.arange(H, device=actions.device, dtype=torch.float32)
     r = symexp(model.critic.reward(z_hat, a_net).float())               # (K,B,H)
     v = symexp(model.critic.value(z_hat[:, -1:]).float())[..., 0]       # (K,B)

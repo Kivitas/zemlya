@@ -6,7 +6,7 @@ has the layout expected by :class:`~zemlya.data.arrays.ArrayDataset`:
     context      (N, T, C)   observed channels before the window end, left-padded when the series starts late
     context_mask (N, T)      1 = observed time step, 0 = padding or a missing (NaN) observation
     future       (N, H*P, C) observed channels over the next H*P steps (H = horizon_patches, P = patch_len)
-    actions      (N, H, A)   future actions aggregated per patch (mean or last)          [if action_cols]
+    actions      (N, H*k, A) future actions aggregated per patch (k = actions_per_patch, default 1) (mean or last)          [if action_cols]
     rewards      (N, H)      future rewards aggregated per patch (sum or mean)           [if reward_col/fn]
 
 Missing values: an observation NaN inside the context is zeroed and masked; a window whose future (or future
@@ -63,7 +63,7 @@ def _standardize(obs: np.ndarray):
     return mean, std
 
 
-def _windows(obs, act, rew, *, T, H, P, stride, min_context, action_agg, reward_agg, counts):
+def _windows(obs, act, rew, *, T, H, P, stride, min_context, action_agg, reward_agg, counts, k=1):
     """All windows of one episode. obs (L,C), act (L,A) or None, rew (L,) or None."""
     F = H * P
     C = obs.shape[1]
@@ -72,11 +72,11 @@ def _windows(obs, act, rew, *, T, H, P, stride, min_context, action_agg, reward_
         fut = obs[e : e + F]
         a_h = r_h = None
         if act is not None:
-            a = act[e : e + F].reshape(H, P, -1)
+            a = act[e : e + F].reshape(H * k, P // k, -1)      # k sub-patch chunks per patch
             if np.isnan(a).any():
                 counts["dropped_nan"] += 1
                 continue
-            a_h = a.mean(axis=1) if action_agg == "mean" else a[:, -1]
+            a_h = a.mean(axis=1) if action_agg == "mean" else a[:, -1]      # (H*k, A)
         if rew is not None:
             r = rew[e : e + F].reshape(H, P)
             if np.isnan(r).any():
@@ -125,6 +125,7 @@ def from_dataframe(
     stride: Optional[int] = None,
     min_context: Optional[int] = None,
     action_agg: str = "mean",
+    actions_per_patch: int = 1,
     reward_agg: str = "sum",
     standardize: bool = False,
 ) -> WindowedDataset:
@@ -141,7 +142,8 @@ def from_dataframe(
     min_context:     fewest observed steps a window may have before its first future step; windows with fewer
                      than context_len steps are left-padded with mask 0 (default patch_len, i.e. no padding
                      beyond one patch; set to context_len to disable padding).
-    action_agg:      "mean" or "last" per future patch.
+    action_agg:      "mean" or "last" per action chunk.
+    actions_per_patch: k; each future patch yields k actions (aggregated over patch_len / k rows each) -> actions (N, H*k, A).
     reward_agg:      "sum" or "mean" per future patch.
     standardize:     z-score each obs column with statistics over the whole table (stored in ``stats``).
     """
@@ -156,6 +158,8 @@ def from_dataframe(
         raise ValueError("reward_agg must be 'sum' or 'mean'")
     if patch_len < 1 or horizon_patches < 1 or context_len < patch_len or context_len % patch_len:
         raise ValueError("need horizon_patches >= 1 and context_len a positive multiple of patch_len")
+    if actions_per_patch < 1 or patch_len % actions_per_patch:
+        raise ValueError("actions_per_patch must be >= 1 and divide patch_len")
     stride = patch_len if stride is None else int(stride)
     min_context = patch_len if min_context is None else int(min_context)
     if stride < 1 or not 1 <= min_context <= context_len:
@@ -212,6 +216,7 @@ def from_dataframe(
             action_agg=action_agg,
             reward_agg=reward_agg,
             counts=counts,
+            k=actions_per_patch,
         )
         for lst, new in zip(parts, out):
             lst.extend(new)
@@ -241,6 +246,7 @@ def from_dataframe(
         "n_dropped_empty": counts["dropped_empty"],
         "obs_cols": obs_cols,
         "action_cols": act_cols,
+        "actions_per_patch": actions_per_patch,
         "context_len": T,
         "horizon_patches": H,
         "patch_len": P,

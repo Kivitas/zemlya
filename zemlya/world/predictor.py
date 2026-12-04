@@ -13,13 +13,14 @@ import torch.nn as nn
 
 from ..config import ZemlyaConfig
 from ..nn.attention import Transformer
+from .actions import fold
 
 
 class LatentPredictor(nn.Module):
     def __init__(self, cfg: ZemlyaConfig):
         super().__init__()
         self.cfg = cfg
-        d, dp, A = cfg.d_model, cfg.pred_d_model, cfg.action_dim
+        d, dp, A = cfg.d_model, cfg.pred_d_model, cfg.action_dim * cfg.actions_per_patch   # k actions/patch, flattened
         self.in_proj = nn.Linear(d, dp)
         self.query = nn.Parameter(torch.randn(cfg.max_horizon_patches, dp) * 0.02)
         self.action_mlp = nn.Sequential(nn.Linear(A, dp), nn.SiLU(), nn.Linear(dp, dp))
@@ -38,8 +39,9 @@ class LatentPredictor(nn.Module):
 
     def forward(self, z_ctx: torch.Tensor, actions: torch.Tensor,
                 ctx_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """z_ctx:(B,N,D)  actions:(B,H,A)  ctx_mask:(B,N) bool, True = valid context latent
+        """z_ctx:(B,N,D)  actions:(B,H*k,A) (k = cfg.actions_per_patch)  ctx_mask:(B,N) bool, True = valid context latent
         -> predicted future latents (B,H,D). Padded context latents are not attended to."""
+        actions = fold(actions, self.cfg.actions_per_patch)            # (B,H,k*A)
         B, H, _ = actions.shape
         assert H <= self.cfg.max_horizon_patches
         ctx = self.in_proj(z_ctx)

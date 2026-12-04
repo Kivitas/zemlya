@@ -97,6 +97,7 @@ Hypotheses from F1 to F4, each tested as an ablation on the Phase 0 benchmark. K
 - 3.3 **Reward head resolution**. Replace scalar symlog MSE with a two-hot categorical distribution over symlog bins (DreamerV3), for both reward and value. This directly targets "too coarse to rank nearby plans".
 - 3.4 **Planner fixes**: score with a distributional return (mean minus penalties), use more elites and a decaying std, add policy-sampled candidates to the CEM population, and compare CEM against gradient-based action optimisation through the predictor (the predictor is differentiable, so a few Adam steps on actions from the policy plan are nearly free).
 - 3.5 **Action granularity** (F5). Add `actions_per_patch` (k) with a learned upsampling of the action embedding, so control is finer than 32 steps. Default k=1 keeps current behaviour.
+  *Implemented (flag `actions_per_patch`, default 1):* actions are `(B, H*k, A)`; each patch's k actions are concatenated and embedded by one linear/MLP into the predictor's per-patch embedding (one-shot predictor and stepwise dynamics), the critic reward head and the inverse head use the same flattened view, the policy head emits k actions per patch, and CEM/`plan`/`action` use the finer shape (`plan` is `(B, H*k, A)`, `action` is its first sub-step). See `docs/results/action_granularity.md`.
 - 3.6 **Horizon extension** (F4). Add `rollout(z_ctx, actions, extra_patches)` that feeds predicted latents back as context in chunks of `max_horizon_patches` (no retraining first, then fine-tune with a multi-step loss).
 - 3.7 **Policy head** (F14). Condition the policy on the full latent sequence (small cross-attention pooling) instead of only the last token; FiLM for the return conditioning.
 - 3.8 **Model-error calibration**: check that critic-ensemble disagreement actually correlates with realised error; if not, add dropout-ensemble or a latent-prediction-error head and use that for `auto` mode.
@@ -153,7 +154,7 @@ Phase 0.1 and 0.2: the benchmark suite and multi-seed evaluator. Nothing else sh
 | 1 correctness | Done: missing-actions fix, EMATarget split, attention padding mask, RoPE cache, single-source presets |
 | 2 restructure | Done: subpackages, pluggable objectives, golden-output and legacy-checkpoint tests |
 | 3 planner | **Gate not met.** Diagnosed (action-insensitive predictor, noisy value head, CEM exploitation); flags and planner options added default-off; plan beats policy only with fully random logged actions on linear |
-| 3 deferred | 3.5 finer action granularity, 3.8 calibrated uncertainty for `auto` |
+| 3 deferred | 3.8 calibrated uncertainty for `auto`; 3.5 finer action granularity implemented (flag `actions_per_patch`, default off) |
 | 4 forecasting | Done except 2k/4k context, channel-count generalisation, `small` preset study; calibration gate met |
 | 5 production | Done: ONNX/int8/compile export, latency benchmark, tabular adapter, docs, changelog, version 0.2.0; planner half precision unsupported |
 | 6 stretch | Not started; the Phase 3 diagnostic points at the predictor's action sensitivity, which would be the first thing to attack with a recurrent rollout model |

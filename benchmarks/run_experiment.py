@@ -28,15 +28,15 @@ _MAKE_POLICY_KW = ("pessimism", "action_cost", "num_samples", "iters", "unc")
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "results")
 
 
-def get_dataset(task, size, context_len, horizon_patches, seed=0, patch_len=32, data_kw=None):
+def get_dataset(task, size, context_len, horizon_patches, seed=0, patch_len=32, data_kw=None, k=1):
     """Path to a cached .npz (built on first use). ``data_kw`` are extra make_dataset kwargs (e.g. random_frac)."""
     os.makedirs(CACHE, exist_ok=True)
     data_kw = {k: v for k, v in (data_kw or {}).items()}
-    tag = "".join(f"_{k}{v}" for k, v in sorted(data_kw.items()))   # empty for the default -> existing cache names
+    tag = "".join(f"_{a}{v}" for a, v in sorted(data_kw.items())) + (f"_k{k}" if k > 1 else "")   # empty for the default -> existing cache names
     path = os.path.join(CACHE, f"{task}_n{size}_c{context_len}_h{horizon_patches}_p{patch_len}_s{seed}{tag}.npz")
     if not os.path.exists(path):
         t0 = time.time()
-        ds = make_env(task, patch_len).make_dataset(size, context_len, horizon_patches, patch_len, seed, **data_kw)
+        ds = make_env(task, patch_len, k=k).make_dataset(size, context_len, horizon_patches, patch_len, seed, **data_kw)
         tmp = path + f".{os.getpid()}.tmp.npz"
         np.savez_compressed(tmp, **{k: v.numpy() for k, v in ds.d.items()})
         os.replace(tmp, path)
@@ -81,8 +81,9 @@ def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=2000
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(results_dir, exist_ok=True)
 
+    k = int(overrides.get("actions_per_patch", 1))
     env = make_env(task, 32)
-    npz = get_dataset(task, dataset_size, context_len, horizon_patches, 0, env.P, data_kw)
+    npz = get_dataset(task, dataset_size, context_len, horizon_patches, 0, env.P, data_kw, k)
     cfg = ZemlyaConfig.preset(preset, channels=env.C, action_dim=env.A, context_len=context_len, **overrides)
     cfg_path = os.path.join(out_dir, "config_in.json")
     cfg.to_json(cfg_path)
@@ -112,7 +113,8 @@ def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=2000
     ekw.update(eval_kw)
     policies = tuple(policies or E.POLICIES)
     from benchmarks.action_sensitivity import action_sensitivity
-    sens = action_sensitivity(model, task)           # <1 min predictor action-sensitivity metrics
+    # <1 min predictor action-sensitivity metrics (per-patch action probes only: skipped for k > 1)
+    sens = action_sensitivity(model, task) if k == 1 else {"skipped": "actions_per_patch > 1"}
     print("[action_sensitivity]", json.dumps(sens), flush=True)
     extra = {k: plan_kw.pop(k) for k in list(plan_kw) if k not in _MAKE_POLICY_KW}   # other cem.plan options (e.g. value_weight)
     if extra:

@@ -10,6 +10,7 @@ import torch.nn.functional as F
 
 from ..config import ZemlyaConfig
 from ..nn.layers import MLP
+from ..world.actions import fold
 
 SYMLOG_LIMIT = 8.0   # bin axis range; matches the clamp in ``symexp``
 
@@ -64,7 +65,8 @@ class CriticHead(nn.Module):
 
     def __init__(self, cfg: ZemlyaConfig):
         super().__init__()
-        K, d, h, A = cfg.critic_ensemble, cfg.d_model, cfg.head_hidden, cfg.action_dim
+        K, d, h, A = cfg.critic_ensemble, cfg.d_model, cfg.head_hidden, cfg.action_dim * cfg.actions_per_patch
+        self.k = cfg.actions_per_patch
         self.twohot = cfg.critic_dist == "twohot"
         self.grad_scale = cfg.decision_grad_scale
         o = cfg.critic_bins if self.twohot else 1
@@ -106,7 +108,7 @@ class CriticHead(nn.Module):
 
     # ------------------------------------------------------------------ outputs
     def reward_logits(self, z, a, route: bool = False) -> torch.Tensor:     # -> (K,B,H,bins)
-        x = torch.cat([self.decision_latent(z, route), a], -1)
+        x = torch.cat([self.decision_latent(z, route), fold(a, self.k)], -1)     # a: (B,H*k,A) -> (B,H,k*A)
         return torch.stack([n(x) for n in self.rew])
 
     def value_logits(self, z, route: bool = False, target: bool = False) -> torch.Tensor:

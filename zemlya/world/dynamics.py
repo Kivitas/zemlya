@@ -19,13 +19,14 @@ import torch.nn as nn
 
 from ..config import ZemlyaConfig
 from ..nn.attention import Transformer
+from .actions import fold
 
 
 class LatentDynamics(nn.Module):
     def __init__(self, cfg: ZemlyaConfig):
         super().__init__()
         self.cfg = cfg
-        d, dp, A = cfg.d_model, cfg.pred_d_model, cfg.action_dim
+        d, dp, A = cfg.d_model, cfg.pred_d_model, cfg.action_dim * cfg.actions_per_patch   # k actions/patch, flattened
         self.ctx_proj = nn.Linear(d, dp)
         self.action_mlp = nn.Sequential(nn.Linear(A, dp), nn.SiLU(), nn.Linear(dp, dp))
         self.step_proj = nn.Linear(d + dp, dp)                  # concat [z_prev, action embedding]
@@ -59,7 +60,8 @@ class LatentDynamics(nn.Module):
 
     def forward(self, z_ctx: torch.Tensor, actions: torch.Tensor,
                 ctx_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Free-running rollout: (B,N,D),(B,H,A) -> (B,H,D). Any H (positions are rotary)."""
+        """Free-running rollout: (B,N,D),(B,H*k,A) -> (B,H,D). Any H (positions are rotary)."""
+        actions = fold(actions, self.cfg.actions_per_patch)
         ctx_tok, kpm = self._ctx(z_ctx, ctx_mask)
         prevs = [z_ctx[:, -1]]
         for h in range(actions.shape[1]):
@@ -71,6 +73,7 @@ class LatentDynamics(nn.Module):
                        ctx_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         """One parallel pass. ``z_prev_targets`` (B,H-1,D) are the true latents of steps 0..H-2; step 0 uses the last
         context latent. Returns the next-latent predictions (B,H,D)."""
+        actions = fold(actions, self.cfg.actions_per_patch)
         ctx_tok, kpm = self._ctx(z_ctx, ctx_mask)
         prev = torch.cat([z_ctx[:, -1:], z_prev_targets], 1)
         return self._steps(ctx_tok, kpm, prev, actions)

@@ -9,6 +9,7 @@ from typing import Dict, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
+from ..world.actions import fold
 from .base import ForwardContext, Objective
 
 
@@ -32,7 +33,7 @@ class InverseDynamicsObjective(Objective):
             zh = ctx.model.predictor(ctx.z_ctx.detach(), ctx.actions, ctx.ctx_mask)
         prev = torch.cat([ctx.z_ctx[:, -1:].detach(), zh[:, :-1]], 1)
         pred = ctx.model.inverse_head(torch.cat([prev, zh], -1))
-        m = F.mse_loss(pred, ctx.actions)
+        m = F.mse_loss(pred, fold(ctx.actions, cfg.actions_per_patch))
         return cfg.w_inverse * m, {"inverse": m}
 
 

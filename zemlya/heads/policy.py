@@ -41,7 +41,7 @@ class _QueryPool(nn.Module):
 
 class PolicyHead(nn.Module):
     """Amortized, return-conditioned behavior policy (WHAM's 'policy mode' + Decision-Transformer
-    style hindsight conditioning). Context latents (+ desired return) -> Gaussian per patch.
+    style hindsight conditioning). Context latents (+ desired return) -> Gaussian per action (k per patch, ``cfg.actions_per_patch``).
 
     ``cfg.policy_pool``: "last" reads only the last context latent; "attn" pools all context latents with
     learned-query cross-attention (zero-init residual onto the last latent). ``cfg.policy_film``: condition
@@ -52,7 +52,7 @@ class PolicyHead(nn.Module):
         self.cfg = cfg
         self.ret_embed = nn.Linear(1, cfg.d_model)
         self.null = nn.Parameter(torch.zeros(cfg.d_model))
-        self.net = MLP(cfg.d_model, cfg.head_hidden, 2 * cfg.max_horizon_patches * cfg.action_dim)
+        self.net = MLP(cfg.d_model, cfg.head_hidden, 2 * cfg.max_horizon_patches * cfg.actions_per_patch * cfg.action_dim)
         self.pool = None
         self.film = None
         if cfg.policy_pool == "attn":
@@ -90,5 +90,6 @@ class PolicyHead(nn.Module):
             h = h * (1 + g) + b
         else:
             h = h + e
-        out = self.net(h).view(-1, 2, c.max_horizon_patches, c.action_dim)[:, :, :horizon]
+        k = c.actions_per_patch                  # (B, horizon*k, A): k sub-step actions per patch
+        out = self.net(h).view(-1, 2, c.max_horizon_patches * k, c.action_dim)[:, :, :horizon * k]
         return out[:, 0], out[:, 1].clamp(-5.0, 1.0)

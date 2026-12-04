@@ -88,6 +88,7 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     cfg = model.cfg
     H = horizon_patches or cfg.max_horizon_patches
     A, S = cfg.action_dim, num_samples
+    kap = cfg.actions_per_patch            # actions per patch: plans/candidates are (.., H*kap, A)
     lo, hi = cfg.action_low, cfg.action_high
 
     context = cast_context(model, context)
@@ -98,15 +99,15 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     pol_mean = mean.clamp(lo, hi)
     pol_log_std = log_std
     if init_plan is not None:                                          # MPC warm start (shifted last plan)
-        mean = init_plan[:, :H].to(mean)
+        mean = init_plan[:, :H * kap].to(mean)
     mean = mean.clamp(lo, hi)
     goal = goal_b = None
     if goal_future is not None:
         goal_b = model.encode_goal(context, cast_context(model, goal_future), mask)[:, :H]
         goal = goal_b.repeat_interleave(num_samples, dim=0)
         H = min(H, goal.shape[1])
-        mean, log_std = mean[:, :H], log_std[:, :H]
-        pol_mean, pol_log_std = pol_mean[:, :H], pol_log_std[:, :H]
+        mean, log_std = mean[:, :H * kap], log_std[:, :H * kap]
+        pol_mean, pol_log_std = pol_mean[:, :H * kap], pol_log_std[:, :H * kap]
     std = log_std.exp().clamp(min=min_std)
     z_rep = z_ctx.repeat_interleave(S, dim=0)
     pm_rep = None if pm is None else pm.repeat_interleave(S, dim=0)
@@ -116,23 +117,23 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     best_plan = mean.clone()
     k = max(2, int(S * elite_frac))
     for _ in range(iters):
-        noise = torch.randn(B, S, H, A, device=context.device, dtype=torch.float32, generator=generator)
+        noise = torch.randn(B, S, H * kap, A, device=context.device, dtype=torch.float32, generator=generator)
         cand = (mean[:, None] + std[:, None] * noise).clamp(lo, hi)
         n_pol = min(policy_samples, S - 1)
         if n_pol > 0:                                                  # policy-sampled candidates
-            pn = torch.randn(B, n_pol, H, A, device=context.device, dtype=torch.float32, generator=generator)
+            pn = torch.randn(B, n_pol, H * kap, A, device=context.device, dtype=torch.float32, generator=generator)
             pol = (pol_mean[:, None] + pol_std[:, None] * pn).clamp(lo, hi)
             cand = torch.cat([cand[:, :S - n_pol], pol], 1)
         if max_deviation is not None:
             cand = torch.max(torch.min(cand, pol_mean[:, None] + max_deviation), pol_mean[:, None] - max_deviation)
             cand = cand.clamp(lo, hi)
         cand[:, 0] = mean                                              # always re-score the mean
-        score = score_actions(model, z_rep, cand.reshape(B * S, H, A), risk_aversion, action_cost, goal,
+        score = score_actions(model, z_rep, cand.reshape(B * S, H * kap, A), risk_aversion, action_cost, goal,
                               goal_weight, pessimism, ctx_mask=pm_rep, value_weight=value_weight).view(B, S)
         if policy_prior_weight > 0:
             score = score - policy_prior_weight * (cand - pol_mean[:, None]).pow(2).mean(dim=(2, 3))
         top = score.topk(k, dim=1).indices
-        elite = torch.gather(cand, 1, top[:, :, None, None].expand(B, k, H, A))
+        elite = torch.gather(cand, 1, top[:, :, None, None].expand(B, k, H * kap, A))
         if elite_weighting == "softmax":
             w = torch.softmax(torch.gather(score, 1, top) / max(temperature, 1e-8), dim=1)[:, :, None, None]
             mean = (w * elite).sum(1)
