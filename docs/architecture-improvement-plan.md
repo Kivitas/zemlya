@@ -154,9 +154,9 @@ Phase 0.1 and 0.2: the benchmark suite and multi-seed evaluator. Nothing else sh
 | 1 correctness | Done: missing-actions fix, EMATarget split, attention padding mask, RoPE cache, single-source presets |
 | 2 restructure | Done: subpackages, pluggable objectives, golden-output and legacy-checkpoint tests |
 | 3 planner | **Gate not met.** Diagnosed (action-insensitive predictor, noisy value head, CEM exploitation); flags and planner options added default-off; plan beats policy only with fully random logged actions on linear |
-| 3 deferred | 3.8 calibrated uncertainty for `auto`; 3.5 finer action granularity implemented (flag `actions_per_patch`, default off) |
-| 4 forecasting | Done except 2k/4k context, channel-count generalisation, `small` preset study; calibration gate met |
-| 5 production | Done: ONNX/int8/compile export, latency benchmark, tabular adapter, docs, changelog, version 0.2.0; planner half precision unsupported |
-| 6 stretch | Not started; the Phase 3 diagnostic points at the predictor's action sensitivity, which would be the first thing to attack with a recurrent rollout model |
+| 3 deferred | 3.8 uncertainty calibration done (no signal predicts plan benefit); 3.5 `actions_per_patch` implemented, default 1; k=4 gave no measurable gain on linear (`docs/results/action_granularity.md`) |
+| 4 forecasting | Done incl. 2k context, channel generalisation and `small` preset study (`forecast_study.md` Part 2); calibration gate met |
+| 5 production | Done: ONNX/int8/compile export, latency benchmark, tabular adapter, docs, changelog, version 0.2.0; planner half precision supported (bf16 about 1.7-2x faster) |
+| 6 stretch | Done: opt-in `world_model="stepwise"` (`docs/results/rollout_ablation.md`). On linear, plan beats policy (0.243 vs 0.261 baseline policy) with `value_weight=0`, one training seed; nonlinear still worse than zero (0.359 vs 0.303). Default stays `oneshot` pending a second seed |
 
 Caveat on all results: single training seed per arm, nano preset, synthetic tasks.
