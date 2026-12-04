@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import torch
 
+from .score import cast_context
 from .score import score as score_actions
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -89,9 +90,11 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     A, S = cfg.action_dim, num_samples
     lo, hi = cfg.action_low, cfg.action_high
 
+    context = cast_context(model, context)
     z_ctx, _, pm = model.encode(context, mask, return_mask=True)
     B = z_ctx.shape[0]
     mean, log_std = model.policy_head(z_ctx, H, target_return, None, pm)               # amortized warm start
+    mean, log_std = mean.float(), log_std.float()                      # CEM statistics stay fp32
     pol_mean = mean.clamp(lo, hi)
     pol_log_std = log_std
     if init_plan is not None:                                          # MPC warm start (shifted last plan)
@@ -99,7 +102,7 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     mean = mean.clamp(lo, hi)
     goal = goal_b = None
     if goal_future is not None:
-        goal_b = model.encode_goal(context, goal_future, mask)[:, :H]
+        goal_b = model.encode_goal(context, cast_context(model, goal_future), mask)[:, :H]
         goal = goal_b.repeat_interleave(num_samples, dim=0)
         H = min(H, goal.shape[1])
         mean, log_std = mean[:, :H], log_std[:, :H]
@@ -113,11 +116,11 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     best_plan = mean.clone()
     k = max(2, int(S * elite_frac))
     for _ in range(iters):
-        noise = torch.randn(B, S, H, A, device=context.device, generator=generator)
+        noise = torch.randn(B, S, H, A, device=context.device, dtype=torch.float32, generator=generator)
         cand = (mean[:, None] + std[:, None] * noise).clamp(lo, hi)
         n_pol = min(policy_samples, S - 1)
         if n_pol > 0:                                                  # policy-sampled candidates
-            pn = torch.randn(B, n_pol, H, A, device=context.device, generator=generator)
+            pn = torch.randn(B, n_pol, H, A, device=context.device, dtype=torch.float32, generator=generator)
             pol = (pol_mean[:, None] + pol_std[:, None] * pn).clamp(lo, hi)
             cand = torch.cat([cand[:, :S - n_pol], pol], 1)
         if max_deviation is not None:

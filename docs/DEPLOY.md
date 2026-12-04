@@ -27,11 +27,11 @@ Full table and raw JSON: `docs/results/latency.md`, `docs/results/latency.json` 
 | nano fp32 | 4.8 | 4.6 | 132 | 131 |
 | nano int8 | 7.0 | 8.0 | 72 | 75 |
 | nano compile | 7.5 | 6.6 | 89 | 100 |
-| nano bf16 / fp16 | 7.1 / 7.2 | 7.9 / 7.7 | n/a | n/a |
+| nano bf16 / fp16 | 7.1 / 7.2 | 7.9 / 7.7 | 151 / 267 (see below) | -- |
 | micro fp32 | 21.4 | 15.9 | 313 | 332 |
 | micro int8 | 10.1 | 10.6 | 210 | 202 |
 | micro compile | 18.0 | 23.0 | 281 | 321 |
-| micro bf16 / fp16 | 15.4 / 20.0 | 15.6 / 27.6 | n/a | n/a |
+| micro bf16 / fp16 | 15.4 / 20.0 | 15.6 / 27.6 | 364 / 821 (see below) | -- |
 
 ## What dominates
 
@@ -49,9 +49,14 @@ Full table and raw JSON: `docs/results/latency.md`, `docs/results/latency.json` 
 * **int8 dynamic** helps where matmuls are large: micro is ~2x faster on forecast/policy and ~1.5x on plan; on
   nano the single-sample paths are slightly slower (quantize/dequantize overhead) but plan is ~1.8x faster.
   Forecast error on a random nano model was ~0.03% of the forecast scale (rel. mean); re-check on trained weights.
-* **bf16/fp16 are not faster on this CPU** (no native half matmul acceleration here), and `decide(mode="plan"|"auto")`
-  fails in half precision because the planner builds fp32 candidate tensors (mat1/mat2 dtype mismatch). Use half only
-  for forecast/policy, on hardware with native bf16 (AMX / GPU). Accuracy: bf16 mean error ~0.3% of scale, fp16 ~0.04%.
+* **bf16/fp16**: `decide`/`plan`/`act` now work on a `to_half` model (the planner keeps action bounds, CEM
+  statistics and returned plans/scores in fp32 and casts candidates to the model dtype only for the network passes;
+  a fp32 or model-dtype context both work). Single forward paths (forecast/policy) are not faster here (no native half
+  matmul acceleration). Planning, which batches 128 candidates, was faster in bf16 in an interleaved re-measurement
+  (nano plan 128x3: fp32 253 ms, bf16 151 ms, fp16 267 ms; micro: 719 / 364 / 821 ms; medians of 9, machine heavily
+  loaded, so absolute numbers are ~2x worse than the table above and the ratio is the only usable number). fp16 is no
+  faster than fp32 on this CPU. Accuracy: bf16 mean forecast error ~0.3% of scale, fp16 ~0.04%; on random weights the
+  bf16 plan score is within a few percent of fp32 but the chosen plans can differ (CEM is a sampler, and ties flip).
 * **torch.compile**: first call costs a few seconds of compilation; steady-state gain is real only for planning on
   nano (about 1.5x) and nil or negative for single forward paths. Output matches eager to ~1e-6. Falls back to eager
   if compilation is unavailable.

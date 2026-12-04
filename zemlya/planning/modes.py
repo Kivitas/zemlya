@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 import torch
 
 from .cem import plan
+from .score import cast_context
 from .score import score as score_actions
+from .uncertainty import SIGNALS, signal
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..model import Zemlya
@@ -39,9 +41,9 @@ def act(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = N
         horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0) -> Dict[str, Any]:
     """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
     H = horizon_patches or model.cfg.max_horizon_patches
-    z_ctx, _, pm = model.encode(context, mask, return_mask=True)
+    z_ctx, _, pm = model.encode(cast_context(model, context), mask, return_mask=True)
     mean, _ = model.policy_head(z_ctx, H, target_return, None, pm)
-    pl = mean.clamp(model.cfg.action_low, model.cfg.action_high)
+    pl = mean.float().clamp(model.cfg.action_low, model.cfg.action_high)
     sc, unc = score_actions(model, z_ctx, pl, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
     return {"action": pl[:, 0], "plan": pl, "score": sc, "uncertainty": unc, "mode": "policy"}
 
@@ -71,18 +73,27 @@ def _merge(out: Dict[str, Any], idx: torch.Tensor, res: Dict[str, Any]) -> None:
 @torch.no_grad()
 def decide(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
            mode: str = "plan", uncertainty_threshold: Optional[float] = None,
-           search_budget: Optional[int] = None, **kw) -> Dict[str, Any]:
+           search_budget: Optional[int] = None, uncertainty: str = "ensemble", **kw) -> Dict[str, Any]:
     """mode='policy' (fast, amortized) | 'plan' (CEM search, 'System 2') | 'auto'
     (policy first; search only for rows whose critic-ensemble uncertainty exceeds the threshold,
-    optionally capped at ``search_budget`` rows -- adaptive compute, ideal for small models)."""
+    optionally capped at ``search_budget`` rows -- adaptive compute, ideal for small models).
+
+    ``uncertainty`` picks the signal compared with the threshold in 'auto': 'ensemble' (default, critic-ensemble std)
+    | 'consistency' (score std under context perturbation) | 'latent_error' (one-step latent prediction error on the
+    observed past). See docs/results/uncertainty_calibration.md: none of them is a reliable predictor of
+    plan-beats-policy on the benchmark tasks. The safe-improvement gate is ``safe_margin`` (passed to ``plan``)."""
+    assert uncertainty in SIGNALS, uncertainty
     if mode == "plan":
         return plan(model, context, mask, **kw)
     out = act(model, context, mask, **{k: kw[k] for k in _ACT_KEYS if k in kw})
     if mode == "policy":
         return out
     assert mode == "auto" and uncertainty_threshold is not None
-    need = Selector(uncertainty_threshold, search_budget)(out["uncertainty"])
+    sig = signal(uncertainty, model, cast_context(model, context), mask, out)
+    need = Selector(uncertainty_threshold, search_budget)(sig)
     out["searched"] = need
+    if uncertainty != "ensemble":                      # default output keys are unchanged
+        out["selection_signal"] = sig
     if need.any():
         idx = need.nonzero().squeeze(-1)
         sub = _subset_kwargs(kw, idx, out["plan"][idx])

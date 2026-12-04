@@ -1,0 +1,88 @@
+{
+ "task": "nonlinear",
+ "n": 128,
+ "seed": 300,
+ "H": 4,
+ "realised_policy": -7.322135115006261,
+ "realised_cem": -7.819729892842052,
+ "benefit_mean": -0.49759477783579154,
+ "frac_plan_better": 0.25,
+ "model_error_mean": 2.777935476357354,
+ "signals": {
+  "ensemble": {
+   "spearman_vs_model_error": -0.09320065006409083,
+   "spearman_vs_benefit": -0.03588514008423366,
+   "auroc_plan_better": 0.4775390625,
+   "auroc_ci95": [
+    0.3675766383069135,
+    0.5959809885026724
+   ],
+   "spearman_vs_error_ci95": [
+    -0.2640898244369163,
+    0.09268377472074711
+   ],
+   "benefit_top30": -0.39531946315356026,
+   "benefit_rest": -0.542412050561713
+  },
+  "consistency": {
+   "spearman_vs_model_error": 0.05761879692364036,
+   "spearman_vs_benefit": 0.17149446072147959,
+   "auroc_plan_better": 0.6184895833333334,
+   "auroc_ci95": [
+    0.50908203125,
+    0.7250210355987055
+   ],
+   "spearman_vs_error_ci95": [
+    -0.10516102819996337,
+    0.21700552783373
+   ],
+   "benefit_top30": -0.6113622390116807,
+   "benefit_rest": -0.4477416206913008
+  },
+  "latent_error": {
+   "spearman_vs_model_error": -0.006992766892510529,
+   "spearman_vs_benefit": -0.19772019776597693,
+   "auroc_plan_better": 0.3723958333333333,
+   "auroc_ci95": [
+    0.2714887640449438,
+    0.46938405797101435
+   ],
+   "spearman_vs_error_ci95": [
+    -0.1613180392785204,
+    0.1710469694195202
+   ],
+   "benefit_top30": -0.7382397262053586,
+   "benefit_rest": -0.3921436206850824
+  },
+  "disagreement": {
+   "spearman_vs_model_error": 0.14707700054934994,
+   "spearman_vs_benefit": -0.1706017670756272,
+   "auroc_plan_better": 0.5328776041666666,
+   "auroc_ci95": [
+    0.41771870286576174,
+    0.6475603070175439
+   ],
+   "spearman_vs_error_ci95": [
+    -0.008186744643838118,
+    0.31494775453213697
+   ],
+   "benefit_top30": -0.6294104711089817,
+   "benefit_rest": -0.43983284482843854
+  },
+  "pred_gain(cem-policy)": {
+   "spearman_vs_model_error": 0.21074436916315692,
+   "spearman_vs_benefit": 0.18699070683025087,
+   "auroc_plan_better": 0.6572265625,
+   "auroc_ci95": [
+    0.5324865237248315,
+    0.7707267278451982
+   ],
+   "spearman_vs_error_ci95": [
+    0.04052528726423733,
+    0.37580614241897065
+   ],
+   "benefit_top30": -0.30041114110610206,
+   "benefit_rest": -0.5840010905600375
+  }
+ }
+}

@@ -1,0 +1,88 @@
+{
+ "task": "linear",
+ "n": 128,
+ "seed": 300,
+ "H": 4,
+ "realised_policy": -2.3382612714063256,
+ "realised_cem": -2.5503894858839975,
+ "benefit_mean": -0.21212821447767197,
+ "frac_plan_better": 0.328125,
+ "model_error_mean": 1.4866040300835004,
+ "signals": {
+  "ensemble": {
+   "spearman_vs_model_error": -0.06351858633949826,
+   "spearman_vs_benefit": -0.19073887566379785,
+   "auroc_plan_better": 0.4186046511627907,
+   "auroc_ci95": [
+    0.3202487869378319,
+    0.5321927241465184
+   ],
+   "spearman_vs_error_ci95": [
+    -0.24752263207288042,
+    0.12563318302508694
+   ],
+   "benefit_top30": -0.33045225464649824,
+   "benefit_rest": -0.16027835417897277
+  },
+  "consistency": {
+   "spearman_vs_model_error": 0.16510254532136973,
+   "spearman_vs_benefit": -0.067455594213514,
+   "auroc_plan_better": 0.5564784053156147,
+   "auroc_ci95": [
+    0.44956570512820515,
+    0.6535020852641334
+   ],
+   "spearman_vs_error_ci95": [
+    -0.02265853895806628,
+    0.36441728850027466
+   ],
+   "benefit_top30": -0.4240912910692302,
+   "benefit_rest": -0.11924551799373065
+  },
+  "latent_error": {
+   "spearman_vs_model_error": 0.34340093389489107,
+   "spearman_vs_benefit": -0.17363463651345906,
+   "auroc_plan_better": 0.42386489479512734,
+   "auroc_ci95": [
+    0.32228050851237355,
+    0.5349593495934959
+   ],
+   "spearman_vs_error_ci95": [
+    0.17640599249221756,
+    0.49066992080205085
+   ],
+   "benefit_top30": -0.17418408651067782,
+   "benefit_rest": -0.22875541662051202
+  },
+  "disagreement": {
+   "spearman_vs_model_error": 0.15958615638161508,
+   "spearman_vs_benefit": -0.12066814685954953,
+   "auroc_plan_better": 0.5459579180509413,
+   "auroc_ci95": [
+    0.4411333153221922,
+    0.6432581870269133
+   ],
+   "spearman_vs_error_ci95": [
+    -0.035738360648232916,
+    0.3483774148507599
+   ],
+   "benefit_top30": -0.39403120186841795,
+   "benefit_rest": -0.13241791663228883
+  },
+  "pred_gain(cem-policy)": {
+   "spearman_vs_model_error": 0.256225965940304,
+   "spearman_vs_benefit": -0.014437603003112982,
+   "auroc_plan_better": 0.6207087486157253,
+   "auroc_ci95": [
+    0.5117988933109902,
+    0.7164325838507835
+   ],
+   "spearman_vs_error_ci95": [
+    0.07749396287310016,
+    0.42833143540560337
+   ],
+   "benefit_top30": -0.4227106840070388,
+   "benefit_rest": -0.1198505031108707
+  }
+ }
+}

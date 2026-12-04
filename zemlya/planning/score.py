@@ -12,6 +12,12 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..model import Zemlya
 
 
+def cast_context(model: "Zemlya", x: torch.Tensor) -> torch.Tensor:
+    """Cast an input to a half-precision model's dtype (no-op for fp32 models, so default numerics are unchanged)."""
+    dt = next(model.parameters()).dtype
+    return x.to(dt) if dt in (torch.bfloat16, torch.float16) and x.is_floating_point() else x
+
+
 def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
           risk_aversion: float = 0.0, action_cost: float = 0.0,
           goal_latents: Optional[torch.Tensor] = None, goal_weight: float = 1.0,
@@ -26,16 +32,18 @@ def score(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
       value_weight   scales the terminal-value bootstrap (1.0 = default; 0 = reward-only)
       ctx_mask       (B,N) bool patch validity of z_ctx (padded latents are not attended)"""
     cfg = model.cfg
-    z_hat = model.imagine(z_ctx, actions, ctx_mask)
+    # network passes run in the latents' dtype (bf16/fp16 models); scores, bounds and penalties stay fp32
+    a_net = actions.to(z_ctx.dtype)
+    z_hat = model.imagine(z_ctx, a_net, ctx_mask)
     H = actions.shape[1]
-    disc = cfg.gamma ** torch.arange(H, device=actions.device, dtype=z_hat.dtype)
-    r = symexp(model.critic.reward(z_hat, actions))                     # (K,B,H)
-    v = symexp(model.critic.value(z_hat[:, -1:]))[..., 0]               # (K,B)
+    disc = cfg.gamma ** torch.arange(H, device=actions.device, dtype=torch.float32)
+    r = symexp(model.critic.reward(z_hat, a_net).float())               # (K,B,H)
+    v = symexp(model.critic.value(z_hat[:, -1:]).float())[..., 0]       # (K,B)
     ret = (r * disc).sum(-1) + value_weight * cfg.gamma ** H * v                       # (K,B)
     unc = ret.std(0, unbiased=False)
     total = ret.mean(0) - pessimism * unc
     if risk_aversion > 0:
-        q = model.forecast_head(z_hat)
+        q = model.forecast_head(z_hat).float()
         total = total - risk_aversion * (q[..., -1] - q[..., 0]).mean(dim=(1, 2, 3))
     if goal_latents is not None:
         ph = F.layer_norm(z_hat.float(), z_hat.shape[-1:])
