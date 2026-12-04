@@ -35,6 +35,10 @@ class ZemlyaConfig:
     action_cond: str = "token"     # "token" (action embedding added to the future queries) | "film" (per-layer
                                    # zero-init FiLM on the future tokens, no token injection) | "film_token" (both)
 
+    world_model: str = "oneshot"   # "oneshot" (parallel predictor) | "stepwise" (causal step-by-step latent dynamics, see world/dynamics.py)
+    w_tf: float = 1.0              # stepwise: weight of the teacher-forced next-latent loss
+    w_free: float = 1.0            # stepwise: multiplier (on w_latent) of the free-running multi-step latent loss
+
     # ---- heads ---------------------------------------------------------
     quantiles: Tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
     head_hidden: int = 256
@@ -53,6 +57,7 @@ class ZemlyaConfig:
     critic_bins: int = 41          # twohot bins on a symlog axis [-8, 8]
     imagination_weight: float = 0.0  # >0: DreamerV3-style imagined lambda-return value loss (0 = off)
     imagination_start_step: int = 500  # imagination loss is off until model.set_step(n) reaches this
+    value_slow_target: bool = False  # True: hindsight lambda-return bootstraps from the slow EMA value copy (stabilises the value loss)
     critic_ema: float = 0.98       # decay of the slow value-target copy used by imagination
     imagination_ret_decay: float = 0.99  # decay of the running return-scale (5-95 percentile range)
 
@@ -82,6 +87,7 @@ class ZemlyaConfig:
             self.decision_latent = "full"      # old configs: decode_detach=False
         assert 0.0 <= self.decision_grad_scale <= 1.0
         assert self.policy_pool in ("last", "attn") and self.policy_attn_layers >= 1
+        assert self.world_model in ("oneshot", "stepwise") and self.w_tf >= 0.0 and self.w_free >= 0.0
         assert self.action_cond in ("token", "film", "film_token")
         assert self.w_inverse >= 0.0 and self.w_contrast >= 0.0 and self.contrast_margin >= 0.0
         assert self.critic_dist in ("scalar", "twohot")

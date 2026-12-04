@@ -1,0 +1,1 @@
+| rollout_step_vs_rf50_linear | linear | 0.2820 | 0.2635 | 0.2582 | plan-policy -0.0052 [-0.0124, +0.0023] | train 362s | val {"latent": 0.2967, "latent_tf": 0.1974, "var": 0.0903, "cov": 7.1972, "forecast": 0.2682, "reward": 0.0035, "value": 0.0034, "policy": -0.2425, "loss": 0.905} |

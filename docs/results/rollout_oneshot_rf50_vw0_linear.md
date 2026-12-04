@@ -1,0 +1,1 @@
+| rollout_oneshot_rf50_vw0_linear | linear | 0.2975 | 0.2763 | 0.2878 | plan-policy +0.0115 [+0.0047, +0.0201] | train 0s | val {"latent": 0.434, "var": 0.0888, "cov": 6.5316, "forecast": 0.2627, "reward": 0.0035, "value": 0.0043, "policy": -0.2408, "loss": 0.8136} |

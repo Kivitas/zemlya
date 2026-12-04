@@ -82,7 +82,7 @@ class CriticHead(nn.Module):
             nn.init.zeros_(self.adapter[-1].weight)
             nn.init.zeros_(self.adapter[-1].bias)
         self.val_target: Optional[nn.ModuleList] = None
-        if cfg.imagination_weight > 0:   # slow EMA copy of the value nets (imagination bootstrap)
+        if cfg.imagination_weight > 0 or cfg.value_slow_target:   # slow EMA copy of the value nets (imagination bootstrap)
             self.val_target = copy.deepcopy(self.val).requires_grad_(False)
 
     # ------------------------------------------------------------------ decision latent

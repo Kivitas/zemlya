@@ -24,6 +24,7 @@ from benchmarks import evaluate as E
 from benchmarks.envs import make_env
 
 CACHE = "/tmp/zemlya_cache"
+_MAKE_POLICY_KW = ("pessimism", "action_cost", "num_samples", "iters", "unc")
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "results")
 
 
@@ -67,7 +68,7 @@ def _last_val(log):
 
 def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=20000, seeds=8, eval_episodes=32,
         out_dir=None, context_len=128, horizon_patches=4, train_seed=0, preset="nano", eval_horizon=4,
-        eval_steps=6, shock=2.0, threads=2, results_dir=RESULTS, data_kw=None, policies=None):
+        eval_steps=6, shock=2.0, threads=2, results_dir=RESULTS, data_kw=None, policies=None, reuse=False):
     from zemlya.config import ZemlyaConfig
     from zemlya.inference import load
     from zemlya.training.loop import main as train_main
@@ -88,15 +89,22 @@ def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=2000
 
     t0 = time.time()
     buf = io.StringIO()
-    with contextlib.redirect_stdout(_Tee(sys.stdout, buf)):
-        train_main(["--config", cfg_path, "--npz", npz, "--steps", str(steps), "--batch-size", str(batch_size),
-                    "--horizon-patches", str(horizon_patches), "--out", out_dir, "--val-frac", "0.05",
-                    "--eval-every", str(max(1, steps // 5)), "--log-every", str(max(1, steps // 20)),
-                    "--seed", str(train_seed), "--device", "cpu"])
+    skip_train = reuse and os.path.exists(os.path.join(out_dir, "zemlya.pt"))   # --reuse: evaluate an existing checkpoint
+    train_args = ["--config", cfg_path, "--npz", npz, "--steps", str(steps), "--batch-size", str(batch_size),
+                  "--horizon-patches", str(horizon_patches), "--out", out_dir, "--val-frac", "0.05",
+                  "--eval-every", str(max(1, steps // 5)), "--log-every", str(max(1, steps // 20)),
+                  "--seed", str(train_seed), "--device", "cpu"]
+    if not skip_train:
+        with contextlib.redirect_stdout(_Tee(sys.stdout, buf)):
+            train_main(train_args)
     train_time = time.time() - t0
-    log = buf.getvalue()
-    with open(os.path.join(out_dir, "train.log"), "w") as f:
-        f.write(log)
+    if skip_train:
+        with open(os.path.join(out_dir, "train.log")) as f:
+            log = f.read()
+    else:
+        log = buf.getvalue()
+        with open(os.path.join(out_dir, "train.log"), "w") as f:
+            f.write(log)
 
     model = load(os.path.join(out_dir, "zemlya.pt"))
     t1 = time.time()
@@ -106,6 +114,10 @@ def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=2000
     from benchmarks.action_sensitivity import action_sensitivity
     sens = action_sensitivity(model, task)           # <1 min predictor action-sensitivity metrics
     print("[action_sensitivity]", json.dumps(sens), flush=True)
+    extra = {k: plan_kw.pop(k) for k in list(plan_kw) if k not in _MAKE_POLICY_KW}   # other cem.plan options (e.g. value_weight)
+    if extra:
+        _decide = model.decide
+        model.decide = lambda ctx, mask=None, **k: _decide(ctx, mask, **({**extra, **k} if k.get("mode") == "plan" else k))
     costs = E.run_control(model, task, policies, range(seeds), eval_episodes, **ekw, **plan_kw)
     eval_time = time.time() - t1
     summ = E.summarize(costs)
@@ -115,7 +127,7 @@ def run(name, task, overrides=None, steps=1500, batch_size=32, dataset_size=2000
         summ[k].update(diff_policy=float(d.mean()), diff_policy_ci=E.boot_ci(d))
 
     res = {"name": name, "task": task, "overrides": overrides, "data_kw": data_kw or {}, "policies": list(policies),
-           "action_sensitivity": sens, "plan_kw": plan_kw, "eval_kw": ekw,
+           "action_sensitivity": sens, "plan_kw": {**plan_kw, **extra}, "eval_kw": ekw,
            "steps": steps, "batch_size": batch_size, "dataset_size": dataset_size, "seeds": seeds,
            "eval_episodes": eval_episodes, "context_len": context_len, "train_seed": train_seed,
            "train_time_s": train_time, "eval_time_s": eval_time, "val": _last_val(log),
@@ -152,11 +164,12 @@ def main(argv=None):
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--preset", default="nano")
     ap.add_argument("--data-kw", default="{}", help='JSON dict of make_dataset kwargs, e.g. \'{"random_frac": 0.5}\'')
+    ap.add_argument("--reuse", action="store_true", help="skip training if <out-dir>/zemlya.pt exists")
     ap.add_argument("--policies", default=None, help="comma list, default all (e.g. zero,policy,plan)")
     a = ap.parse_args(argv)
     return run(a.name, a.task, json.loads(a.overrides), a.steps, a.batch_size, a.dataset_size, a.seeds,
                a.eval_episodes, a.out_dir, train_seed=a.train_seed, preset=a.preset,
-               data_kw=json.loads(a.data_kw), policies=a.policies.split(",") if a.policies else None)
+               data_kw=json.loads(a.data_kw), policies=a.policies.split(",") if a.policies else None, reuse=a.reuse)
 
 
 if __name__ == "__main__":

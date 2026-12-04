@@ -23,6 +23,7 @@ from .nn.layers import MLP
 from .objectives import ForwardContext, Objective, default_objectives
 from .planning import modes as _modes
 from .planning.score import score as _score
+from .world.dynamics import LatentDynamics
 from .world.ema import EMA_PREFIX, EMATarget, remap_legacy_ema_keys
 from .world.predictor import LatentPredictor
 from .world.rollout import long_view, rollout_latents
@@ -43,7 +44,7 @@ class Zemlya(nn.Module):
         self.encoder = ContextEncoder(cfg)
         self.ema: Optional[EMATarget] = EMATarget(self.encoder)
         self._register_load_state_dict_pre_hook(remap_legacy_ema_keys)
-        self.predictor = LatentPredictor(cfg)
+        self.predictor = LatentDynamics(cfg) if cfg.world_model == "stepwise" else LatentPredictor(cfg)
         self.forecast_head = ForecastHead(cfg)
         self.critic = CriticHead(cfg)
         self.policy_head = PolicyHead(cfg)

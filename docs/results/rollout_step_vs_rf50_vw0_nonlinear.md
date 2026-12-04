@@ -1,0 +1,1 @@
+| rollout_step_vs_rf50_vw0_nonlinear | nonlinear | 0.3032 | 0.3052 | 0.3589 | plan-policy +0.0537 [+0.0338, +0.0730] | train 560s | val {"latent": 0.3671, "latent_tf": 0.2834, "var": 0.089, "cov": 7.1149, "forecast": 0.4483, "reward": 0.0205, "value": 0.0043, "policy": -0.0126, "loss": 1.4847} |

@@ -69,7 +69,7 @@ class ValueObjective(Objective):
         cfg, critic, rewards = ctx.cfg, ctx.model.critic, ctx.rewards
         zz = torch.cat([ctx.zl[:, None], ctx.zh_critic], 1)
         with torch.no_grad():                                              # lambda-return value targets
-            v_all = symexp(critic.value(zz, ctx.route).mean(0))            # (B,1+H)
+            v_all = symexp(critic.value(zz, ctx.route, target=cfg.value_slow_target).mean(0))  # (B,1+H)
             R, R_ctx = lambda_returns(rewards, v_all[:, 1:], cfg.gamma, cfg.lam)
         tgt = symlog(torch.cat([R_ctx[:, None], R], 1))
         if critic.twohot:

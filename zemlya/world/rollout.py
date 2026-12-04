@@ -20,7 +20,7 @@ def rollout_latents(model: "Zemlya", z_ctx: torch.Tensor, actions: torch.Tensor,
     """(B,N,D),(B,H_total,A) -> (B,H_total,D). Identical to ``model.imagine`` when H <= max horizon."""
     M = model.cfg.max_horizon_patches
     H = actions.shape[1]
-    if H <= M:
+    if H <= M or model.cfg.world_model == "stepwise":   # step-wise dynamics have no horizon cap
         return model.imagine(z_ctx, actions, ctx_mask)
     z, m, outs = z_ctx, ctx_mask, []
     for i in range(0, H, M):
