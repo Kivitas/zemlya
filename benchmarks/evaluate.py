@@ -72,9 +72,50 @@ def summarize(costs, ref="zero"):
     return rows
 
 
-def run_forecast(model, seeds=(0,), episodes=32, horizon_patches=4, qs=(0.1, 0.5, 0.9)):
-    """Pinball loss (mean over all model quantiles, original units) and coverage at 10/50/90 on the forecast task."""
-    cfg, P = model.cfg, model.cfg.patch_len
+def _pinball_elem(truth, q, tau):
+    """truth:(N,T,C) q:(N,T,C,Q) tau:(Q,) -> elementwise pinball (N,T,C,Q)."""
+    err = truth.unsqueeze(-1) - q
+    return torch.maximum(tau * err, (tau - 1) * err)
+
+
+def forecast_metrics(truth, q, quantiles, bucket_steps=None):
+    """Probabilistic forecast metrics from quantile predictions (all in the units of ``truth``).
+
+    truth:(N,T,C)  q:(N,T,C,Q) at ``quantiles`` (ascending).  Returns a dict with
+      pinball      mean pinball loss over all quantile levels;  crps ~= 2 * pinball (the CRPS is
+                   2 * integral of the pinball loss over tau, approximated by the mean over the levels)
+      cov{10,50,90} fraction of truth <= the 0.1/0.5/0.9 quantile (nominal 0.1/0.5/0.9)
+      cov80, width80 empirical coverage and mean width of the central 80% interval [q10, q90]
+      crossing     fraction of adjacent quantile pairs with q[i] > q[i+1] (0 for a monotone head)
+      buckets      the same pinball/crps/cov/width per ``bucket_steps`` window of the horizon (default: one)
+    """
+    tau = torch.tensor(quantiles, dtype=q.dtype).view(-1)
+    pin_e = _pinball_elem(truth, q, tau)
+    qs = list(quantiles)
+
+    def block(sl):
+        t, qq, pe = truth[:, sl], q[:, sl], pin_e[:, sl]
+        out = {"pinball": float(pe.mean()), "crps": float(2 * pe.mean())}
+        for p in (0.1, 0.5, 0.9):
+            if p in qs:
+                out[f"cov{int(p * 100)}"] = float((t <= qq[..., qs.index(p)]).float().mean())
+        if 0.1 in qs and 0.9 in qs:
+            lo, hi = qq[..., qs.index(0.1)], qq[..., qs.index(0.9)]
+            out["cov80"] = float(((t >= lo) & (t <= hi)).float().mean())
+            out["width80"] = float((hi - lo).mean())
+        return out
+
+    res = block(slice(None))
+    res["crossing"] = float((q[..., 1:] < q[..., :-1]).float().mean()) if q.shape[-1] > 1 else 0.0
+    T = truth.shape[1]
+    step = bucket_steps or T
+    res["buckets"] = [{"steps": [a, min(a + step, T)], **block(slice(a, a + step))} for a in range(0, T, step)]
+    return res
+
+
+def forecast_batch(cfg, seeds=(0,), episodes=32, horizon_patches=4):
+    """Context (N,L,C) and ground-truth future (N,H*P,C) of the forecast task (paired across models)."""
+    P = cfg.patch_len
     H = min(horizon_patches, cfg.max_horizon_patches)
     ctx_l, truth_l = [], []
     for s in seeds:
@@ -85,14 +126,27 @@ def run_forecast(model, seeds=(0,), episodes=32, horizon_patches=4, qs=(0.1, 0.5
             env.step(np.zeros((episodes, env.A)))
         ctx_l.append(ctx)
         truth_l.append(torch.tensor(np.stack(env.x[-H * P:], 1), dtype=torch.float32))
-    ctx, truth = torch.cat(ctx_l), torch.cat(truth_l)
-    q = model.forecast(ctx, H * P)                                  # (N, H*P, C, Q)
+    return torch.cat(ctx_l), torch.cat(truth_l), H
+
+
+def run_forecast(model, seeds=(0,), episodes=32, horizon_patches=4, qs=(0.1, 0.5, 0.9), channel_perm=None):
+    """Pinball loss (mean over all model quantiles, original units), coverage at 10/50/90, 80% interval
+    coverage/width, CRPS approximation, crossing rate, and per-patch-bucket versions (``buckets``).
+    ``channel_perm``: permute the channel order of the context at test time (and un-permute the forecast)."""
+    cfg, P = model.cfg, model.cfg.patch_len
+    ctx, truth, H = forecast_batch(cfg, seeds, episodes, horizon_patches)
+    if channel_perm is not None:
+        perm = torch.as_tensor(channel_perm)
+        q = model.forecast(ctx[..., perm], H * P)[:, :, torch.argsort(perm)]
+    else:
+        q = model.forecast(ctx, H * P)                              # (N, H*P, C, Q)
     tau = torch.tensor(cfg.quantiles).view(1, 1, 1, -1)
-    err = truth.unsqueeze(-1) - q
-    pin = torch.maximum(tau * err, (tau - 1) * err).mean((1, 2, 3)).numpy()   # per episode
-    cov = {f"cov{int(p * 100)}": float((truth.unsqueeze(-1) <= q).float()[..., cfg.quantiles.index(p)].mean())
-           for p in qs if p in cfg.quantiles}
-    return {"pinball": float(pin.mean()), "pinball_ci": boot_ci(pin), "n": len(pin), "horizon_steps": H * P, **cov}
+    pin = _pinball_elem(truth, q, tau.view(-1)).mean((1, 2, 3)).numpy()       # per episode
+    m = forecast_metrics(truth, q, cfg.quantiles, bucket_steps=P)
+    cov = {f"cov{int(p * 100)}": m[f"cov{int(p * 100)}"] for p in qs if p in cfg.quantiles}
+    return {"pinball": float(pin.mean()), "pinball_ci": boot_ci(pin), "n": len(pin), "horizon_steps": H * P,
+            **cov, "crps": m["crps"], "cov80": m.get("cov80"), "width80": m.get("width80"),
+            "crossing": m["crossing"], "buckets": m["buckets"]}
 
 
 def to_markdown(results):
@@ -103,7 +157,9 @@ def to_markdown(results):
                   "| pinball | 95% CI | cov10 | cov50 | cov90 | n |", "|---|---|---|---|---|---|",
                   f"| {res['pinball']:.4f} | [{res['pinball_ci'][0]:.4f}, {res['pinball_ci'][1]:.4f}] | "
                   f"{res.get('cov10', float('nan')):.3f} | {res.get('cov50', float('nan')):.3f} | "
-                  f"{res.get('cov90', float('nan')):.3f} | {res['n']} |", ""]
+                  f"{res.get('cov90', float('nan')):.3f} | {res['n']} |", "",
+                  f"CRPS~{res['crps']:.4f}, cov80 {res['cov80']:.3f}, width80 {res['width80']:.3f}, "
+                  f"crossing {res['crossing']:.4f}", ""]
             continue
         L += [f"### {task} (mean cost, lower better)", "",
               "| policy | mean cost | 95% CI | diff vs zero | 95% CI |", "|---|---|---|---|---|"]
