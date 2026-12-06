@@ -1,0 +1,1 @@
+| stepwise_seeds_stepwise_s3_vw0.0 | linear | 0.2975 | 0.2793 | 0.2492 | plan-policy -0.0300 [-0.0479, -0.0172] | train 2807s | val {"latent": 0.2802, "latent_tf": 0.1849, "var": 0.0958, "cov": 7.1728, "forecast": 0.2477, "reward": 0.0038, "value": 0.0048, "policy": -0.2527, "loss": 0.8514} |

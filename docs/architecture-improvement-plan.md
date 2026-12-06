@@ -157,6 +157,6 @@ Phase 0.1 and 0.2: the benchmark suite and multi-seed evaluator. Nothing else sh
 | 3 deferred | 3.8 uncertainty calibration done (no signal predicts plan benefit); 3.5 `actions_per_patch` implemented, default 1; k=4 gave no measurable gain on linear (`docs/results/action_granularity.md`) |
 | 4 forecasting | Done incl. 2k context, channel generalisation and `small` preset study (`forecast_study.md` Part 2); calibration gate met |
 | 5 production | Done: ONNX/int8/compile export, latency benchmark, tabular adapter, docs, changelog, version 0.2.0; planner half precision supported (bf16 about 1.7-2x faster) |
-| 6 stretch | Done: opt-in `world_model="stepwise"` (`docs/results/rollout_ablation.md`). On linear, plan beats policy (0.243 vs 0.261 baseline policy) with `value_weight=0`, one training seed; nonlinear still worse than zero (0.359 vs 0.303). Default stays `oneshot` pending a second seed |
+| 6 stretch | Done and confirmed on linear: opt-in `world_model="stepwise"`; over 4 training seeds plan beats policy by -0.037 [-0.047, -0.028] (`docs/results/stepwise_seeds.md`), best with planner `value_weight` in [0, 0.25]; one-shot plan never beats policy. Nonlinear fixed by `action_in_context` (previous actions in encoder context): plan 0.21-0.24 vs zero 0.303, 2 seeds (`nonlinear_action_history.md`). Defaults unchanged |
 
 Caveat on all results: single training seed per arm, nano preset, synthetic tasks.
