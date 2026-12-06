@@ -40,6 +40,9 @@ class ZemlyaConfig:
     w_tf: float = 1.0              # stepwise: weight of the teacher-forced next-latent loss
     w_free: float = 1.0            # stepwise: multiplier (on w_latent) of the free-running multi-step latent loss
 
+    action_in_context: bool = False  # True: the encoder also sees the actions that produced each context patch (batch key
+                                     # "context_actions" (B,N*k,A); `ctx_actions=` in encode/decide). Off = state-only context.
+
     # ---- heads ---------------------------------------------------------
     quantiles: Tuple[float, ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
     head_hidden: int = 256

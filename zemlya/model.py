@@ -23,6 +23,7 @@ from .nn.layers import MLP
 from .objectives import ForwardContext, Objective, default_objectives
 from .planning import modes as _modes
 from .planning.score import score as _score
+from .world.actions import fold
 from .world.dynamics import LatentDynamics
 from .world.ema import EMA_PREFIX, EMATarget, remap_legacy_ema_keys
 from .world.predictor import LatentPredictor
@@ -82,15 +83,23 @@ class Zemlya(nn.Module):
         """Per-patch validity (B,N) bool, or None when the caller supplied no mask (fast unmasked path)."""
         return None if mask_in is None else patch_validity(mask, self.cfg.patch_len)[0]
 
-    def encode(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *, return_mask: bool = False):
+    def encode(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *, return_mask: bool = False,
+               ctx_actions: Optional[torch.Tensor] = None):
         """-> (z, stats); with return_mask=True -> (z, stats, patch_mask) where patch_mask is (B,N) bool
-        (None if no mask was given). Pass patch_mask on to imagine()/score() as ``ctx_mask``."""
+        (None if no mask was given). Pass patch_mask on to imagine()/score() as ``ctx_mask``.
+        ``ctx_actions`` (B,N*k,A): actions that produced each context patch (used iff ``cfg.action_in_context``)."""
         assert context.shape[1] % self.cfg.patch_len == 0, "context length must be a multiple of patch_len"
         mask_in = mask
         x, stats, mask = normalize(context, mask)
         pm = self._patch_mask(mask_in, mask)
-        z = self.encoder(patchify(x, mask, self.cfg.patch_len), stats, pm)
+        z = self.encoder(patchify(x, mask, self.cfg.patch_len), stats, pm, self._ctx_act(ctx_actions))
         return (z, stats, pm) if return_mask else (z, stats)
+
+    def _ctx_act(self, ctx_actions: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """(B,N*k,A) -> (B,N,k*A) for the encoder; None when action-in-context is off or no actions were given."""
+        if ctx_actions is None or not self.cfg.action_in_context:
+            return None
+        return fold(ctx_actions, self.cfg.actions_per_patch)
 
     def encode_with_mask(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None):
         return self.encode(context, mask, return_mask=True)
@@ -122,7 +131,8 @@ class Zemlya(nn.Module):
         x_ctx, stats, mask = normalize(ctx, mask)
         x_fut = (fut - stats.mean) / stats.std
         pm = self._patch_mask(mask_in, mask)
-        z_ctx = self.encoder(patchify(x_ctx, mask, P), stats, pm)
+        ca = self._ctx_act(batch.get("context_actions"))
+        z_ctx = self.encoder(patchify(x_ctx, mask, P), stats, pm, ca)
         N = z_ctx.shape[1]
 
         if self.ema is None:
@@ -132,7 +142,7 @@ class Zemlya(nn.Module):
             full = torch.cat([x_ctx, x_fut], dim=1)
             fmask = torch.cat([mask, mask.new_ones(B, fut.shape[1])], dim=1)
             fpm = None if pm is None else torch.cat([pm, pm.new_ones(B, H)], dim=1)
-            z_tgt = self.ema(patchify(full, fmask, P), stats, fpm)[:, N:N + H]
+            z_tgt = self.ema(patchify(full, fmask, P), stats, fpm, ca)[:, N:N + H]
 
         z_hat = self.predictor(z_ctx, actions, pm)
         z_hat_dec = None
@@ -219,10 +229,10 @@ class Zemlya(nn.Module):
     @torch.no_grad()
     def act(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
             horizon_patches: Optional[int] = None, target_return=None,
-            pessimism: float = 1.0) -> Dict[str, Any]:
+            pessimism: float = 1.0, ctx_actions: Optional[torch.Tensor] = None) -> Dict[str, Any]:
         """'System 1': amortized policy only (see :func:`zemlya.planning.modes.act`)."""
         return _modes.act(self, context, mask, horizon_patches=horizon_patches,
-                          target_return=target_return, pessimism=pessimism)
+                          target_return=target_return, pessimism=pessimism, ctx_actions=ctx_actions)
 
     @torch.no_grad()
     def decide(self, context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,

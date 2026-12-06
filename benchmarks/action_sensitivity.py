@@ -33,8 +33,9 @@ def action_sensitivity(model, task, n=48, seed=100, H=4, shock=2.0, n_noise=12, 
     env.reset(n, seed, cfg.context_len, shock)
     ctx = env.obs(cfg.context_len)
     torch.manual_seed(seed)
-    z, _, pm = model.encode(ctx, None, return_mask=True)
-    pol = model.decide(ctx, mode="policy", horizon_patches=H)["plan"]
+    ca = env.obs_actions(cfg.context_len) if cfg.action_in_context else None   # action history (opt-in models only)
+    z, _, pm = model.encode(ctx, None, return_mask=True, ctx_actions=ca)
+    pol = model.decide(ctx, mode="policy", horizon_patches=H, ctx_actions=ca)["plan"]
     plans = [pol, torch.zeros_like(pol)]
     plans += [(pol + noise * torch.randn_like(pol)).clamp(-1, 1) for _ in range(n_noise)]
     plans += [torch.rand(n, H, env.A) * 2 - 1 for _ in range(n_rand)]
@@ -55,7 +56,7 @@ def action_sensitivity(model, task, n=48, seed=100, H=4, shock=2.0, n_noise=12, 
         for h in range(H):
             e.step(pl[:, h].numpy().astype(np.float64))
         full = torch.cat([ctx, torch.tensor(np.stack(e.x[-H * P:], 1), dtype=torch.float32)], 1)
-        a, b = _latents(model, ctx, full, pl, z, pm, H)
+        a, b = _latents(model, ctx, full, pl, z, pm, H, model._ctx_act(ca))
         ZH.append(a)
         ZT.append(b)
     S, R, V, REAL, RR, VV = (np.stack(a, 1) for a in (S, R, V, REAL, RR, VV))

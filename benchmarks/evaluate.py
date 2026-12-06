@@ -29,6 +29,7 @@ def make_policy(name, model, seed, horizon, pessimism=1.0, action_cost=0.0, num_
     plan_kw = dict(horizon_patches=horizon, num_samples=num_samples, iters=iters, pessimism=pessimism, action_cost=action_cost)
     T = model.cfg.context_len if model is not None else None
     k = model.cfg.actions_per_patch if model is not None else 1
+    ca = (lambda e: {"ctx_actions": e.obs_actions(T)}) if (model is not None and model.cfg.action_in_context) else (lambda e: {})   # noqa: E731
     first = (lambda o: o["action"].numpy()) if k == 1 else (lambda o: o["plan"][:, :k].numpy())   # noqa: E731
     if name == "zero":
         return lambda e: np.zeros((e.n, e.A)) if k == 1 else np.zeros((e.n, k, e.A))
@@ -37,11 +38,11 @@ def make_policy(name, model, seed, horizon, pessimism=1.0, action_cost=0.0, num_
     if name == "behaviour":
         return (lambda e: e.behaviour(e.x[-1])) if k == 1 else (lambda e: e.behaviour)
     if name == "policy":
-        return lambda e: first(model.decide(e.obs(T), mode="policy", horizon_patches=horizon))
+        return lambda e: first(model.decide(e.obs(T), mode="policy", horizon_patches=horizon, **ca(e)))
     if name == "plan":
-        return lambda e: first(model.decide(e.obs(T), mode="plan", **plan_kw))
+        return lambda e: first(model.decide(e.obs(T), mode="plan", **plan_kw, **ca(e)))
     if name == "auto":
-        return lambda e: first(model.decide(e.obs(T), mode="auto", uncertainty_threshold=unc, **plan_kw))
+        return lambda e: first(model.decide(e.obs(T), mode="auto", uncertainty_threshold=unc, **plan_kw, **ca(e)))
     raise KeyError(name)
 
 

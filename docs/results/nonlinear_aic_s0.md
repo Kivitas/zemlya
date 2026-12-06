@@ -1,0 +1,1 @@
+| nonlinear_aic_s0 | nonlinear | 0.3032 | 0.2937 | 0.2360 | 0.2642 | plan-policy -0.0577 [-0.0746, -0.0422] | train 7441s | val {"latent": 0.3526, "latent_tf": 0.2501, "var": 0.095, "cov": 7.5603, "forecast": 0.3991, "reward": 0.0172, "value": 0.004, "policy": -0.0419, "loss": 1.3784} |

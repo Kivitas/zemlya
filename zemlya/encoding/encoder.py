@@ -39,10 +39,18 @@ class ContextEncoder(nn.Module):
         for b in self.blocks:
             nn.init.normal_(b.attn.o.weight, std=0.02 / (2 * cfg.n_layers) ** 0.5)
             nn.init.normal_(b.ffn.w2.weight, std=0.02 / (2 * cfg.n_layers) ** 0.5)
+        # action-in-context (opt-in): embedding of the (k*A) actions that produced each context patch, added to its token
+        self.act_embed: Optional[nn.Module] = None
+        if cfg.action_in_context:
+            self.act_embed = nn.Sequential(nn.Linear(cfg.action_dim * cfg.actions_per_patch, d), nn.SiLU(), nn.Linear(d, d))
+            nn.init.normal_(self.act_embed[2].weight, std=0.02)
+            nn.init.zeros_(self.act_embed[2].bias)
 
     def forward(self, patches: torch.Tensor, stats: Stats,
-                patch_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
+                patch_mask: Optional[torch.Tensor] = None, ctx_actions: Optional[torch.Tensor] = None) -> torch.Tensor:
         """patches:(B,C,N,2P) -> joint latent per patch (B,N,D).
+        ctx_actions:(B,Nc,k*A), Nc <= N (action_in_context only): actions that produced patches 0..Nc-1; patches beyond Nc
+        (the future part of a target-encoder pass) and calls without actions get no action embedding.
         patch_mask:(B,N) bool, True = valid patch. Padded patches are excluded as attention keys and
         their output latents are zeroed (so pooling/downstream consumers see no padded content)."""
         B, C, N, _ = patches.shape
@@ -50,6 +58,11 @@ class ContextEncoder(nn.Module):
         feat = torch.stack([torch.sign(m) * torch.log1p(m.abs()), torch.log(s)], -1)  # (B,C,2)
         x = self.embed(patches) + self.stat_embed(feat).unsqueeze(2) + self.chan_embed[None, :, None]
         d = x.shape[-1]
+        if self.act_embed is not None and ctx_actions is not None:
+            ae = self.act_embed(ctx_actions.to(x.dtype))                              # (B,Nc,d)
+            if ae.shape[1] < N:
+                ae = torch.cat([ae, ae.new_zeros(B, N - ae.shape[1], d)], 1)
+            x = x + ae[:, None]
         kpm = None if patch_mask is None else patch_mask.bool().repeat_interleave(C, dim=0)   # (B*C,N)
         for i, blk in enumerate(self.blocks):
             x = blk(x.reshape(B * C, N, d), kpm).reshape(B, C, N, d)

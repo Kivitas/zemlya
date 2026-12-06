@@ -14,7 +14,7 @@ from .uncertainty import SIGNALS, signal
 if TYPE_CHECKING:  # pragma: no cover
     from ..model import Zemlya
 
-_ACT_KEYS = ("horizon_patches", "target_return", "pessimism")
+_ACT_KEYS = ("horizon_patches", "target_return", "pessimism", "ctx_actions")
 
 
 @dataclass
@@ -38,10 +38,11 @@ class Selector:
 
 @torch.no_grad()
 def act(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = None, *,
-        horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0) -> Dict[str, Any]:
+        horizon_patches: Optional[int] = None, target_return=None, pessimism: float = 1.0,
+        ctx_actions: Optional[torch.Tensor] = None) -> Dict[str, Any]:
     """'System 1': amortized policy only. One encoder pass + one predictor pass (for uncertainty)."""
     H = horizon_patches or model.cfg.max_horizon_patches
-    z_ctx, _, pm = model.encode(cast_context(model, context), mask, return_mask=True)
+    z_ctx, _, pm = model.encode(cast_context(model, context), mask, return_mask=True, ctx_actions=ctx_actions)
     mean, _ = model.policy_head(z_ctx, H, target_return, None, pm)
     pl = mean.float().clamp(model.cfg.action_low, model.cfg.action_high)
     sc, unc = score_actions(model, z_ctx, pl, pessimism=pessimism, return_uncertainty=True, ctx_mask=pm)
@@ -53,6 +54,8 @@ def _subset_kwargs(kw: Dict[str, Any], idx: torch.Tensor, init_plan: torch.Tenso
     sub["init_plan"] = init_plan
     if sub.get("goal_future") is not None:
         sub["goal_future"] = sub["goal_future"][idx]
+    if sub.get("ctx_actions") is not None:
+        sub["ctx_actions"] = sub["ctx_actions"][idx]
     tr = sub.get("target_return")
     if torch.is_tensor(tr) and tr.ndim > 0:
         sub["target_return"] = tr[idx]

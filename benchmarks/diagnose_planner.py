@@ -168,7 +168,7 @@ def _ln(x):
     return (x - x.mean(-1, keepdim=True)) / x.std(-1, keepdim=True).clamp(min=1e-5)
 
 
-def _latents(model, ctx, full, plan, z, pm, H):
+def _latents(model, ctx, full, plan, z, pm, H, ctx_act=None):
     """Predicted latents and EMA-target latents of the realised future: both (n,H,D), layer-normed."""
     from zemlya.encoding import normalize, patchify
     P = model.cfg.patch_len
@@ -177,7 +177,7 @@ def _latents(model, ctx, full, plan, z, pm, H):
     x_full = (full - stats.mean) / stats.std
     N = ctx.shape[1] // P
     enc = model.ema if model.ema is not None else model.encoder
-    zt = enc(patchify(x_full, torch.ones(n, full.shape[1], dtype=torch.bool), P), stats, None)[:, N:N + H]
+    zt = enc(patchify(x_full, torch.ones(n, full.shape[1], dtype=torch.bool), P), stats, None, ctx_act)[:, N:N + H]
     return _ln(model.imagine(z, plan, pm)), _ln(zt)
 
 

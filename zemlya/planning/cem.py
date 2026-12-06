@@ -70,7 +70,8 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
          generator: Optional[torch.Generator] = None, policy_samples: int = 0, std_decay: float = 1.0,
          grad_steps: int = 0, grad_lr: float = 0.05, elite_weighting: str = "mean",
          temperature: float = 1.0, value_weight: float = 1.0, policy_prior_weight: float = 0.0,
-         max_deviation: Optional[float] = None, safe_margin: Optional[float] = None) -> Dict[str, Any]:
+         max_deviation: Optional[float] = None, safe_margin: Optional[float] = None,
+         ctx_actions: Optional[torch.Tensor] = None) -> Dict[str, Any]:
     """CEM search over action sequences scored in latent space. Returns action/plan/score/uncertainty/mode.
 
     Options (defaults reproduce plain CEM exactly):
@@ -83,6 +84,7 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
       max_deviation    hard trust region: candidates are clipped to policy_plan +- max_deviation
       safe_margin      safe-improvement rule: return the policy plan unless the model score (without the prior
                        penalty) of the found plan beats the policy plan's by more than this margin
+      ctx_actions      (B,N*k,A) actions that produced the context patches (cfg.action_in_context models)
       elite_weighting  'mean' (plain elite mean/std) | 'softmax' (MPPI-style, ``temperature``)"""
     assert elite_weighting in ("mean", "softmax"), elite_weighting
     cfg = model.cfg
@@ -92,7 +94,7 @@ def plan(model: "Zemlya", context: torch.Tensor, mask: Optional[torch.Tensor] = 
     lo, hi = cfg.action_low, cfg.action_high
 
     context = cast_context(model, context)
-    z_ctx, _, pm = model.encode(context, mask, return_mask=True)
+    z_ctx, _, pm = model.encode(context, mask, return_mask=True, ctx_actions=ctx_actions)
     B = z_ctx.shape[0]
     mean, log_std = model.policy_head(z_ctx, H, target_return, None, pm)               # amortized warm start
     mean, log_std = mean.float(), log_std.float()                      # CEM statistics stay fp32

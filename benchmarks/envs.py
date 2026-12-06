@@ -50,6 +50,7 @@ class Env:
         self.w = np.ones(self.C)
         self._setup(r, n)
         self.q = [np.zeros((n, self.A)) for _ in range(self.delay)]
+        self.hu = []                                             # executed actions per patch, each (n,k,A) (action history)
         self.x = [self._x0(r)]
         for _ in range(warm_steps // self.P):                    # logged history under the behaviour policy
             self._behave()
@@ -80,6 +81,7 @@ class Env:
                 self.x.append(self._f(self.x[-1], u, self.t))
                 self.t += 1
         us = np.stack(us, 1)
+        self.hu.append(us)
         xs = np.array(self.x[s:])
         return us, (self.w * xs ** 2).mean((0, 2)) + self.act_pen * (us ** 2).mean((1, 2))
 
@@ -94,6 +96,7 @@ class Env:
                 self.x.append(self._f(self.x[-1], uj, self.t))
                 self.t += 1
         us = np.stack(us, 1)
+        self.hu.append(us)
         xs = np.array(self.x[s:])
         return (self.w * xs ** 2).mean((0, 2)) + self.act_pen * (us ** 2).mean((1, 2))
 
@@ -102,6 +105,7 @@ class Env:
             return self._run_sub(u)
         u = np.clip(np.asarray(u, dtype=np.float64).reshape(self.n, self.A), -1, 1)
         u_eff = u
+        self.hu.append(u[:, None])
         if self.delay:
             self.q.append(u)
             u_eff = self.q.pop(0)
@@ -115,17 +119,33 @@ class Env:
     def obs(self, T):
         return torch.tensor(np.stack(self.x[-T:], 1), dtype=torch.float32)
 
+    def obs_actions(self, T):
+        """(n, T/P*k, A) float32 tensor: the actions that produced the last T/P patches of ``obs(T)`` (action history,
+        for models with ``cfg.action_in_context``; zeros where the history is shorter than T)."""
+        N = T // self.P
+        h = self.hu[-N:]
+        a = np.concatenate(h, 1) if h else np.zeros((self.n, 0, self.A))
+        pad = N * self.k - a.shape[1]
+        if pad > 0:
+            a = np.concatenate([np.zeros((self.n, pad, self.A)), a], 1)
+        return torch.tensor(a, dtype=torch.float32)
+
     def step(self, action):
         return self._run(action)
 
-    def make_dataset(self, size, context_len, horizon_patches, patch_len=None, seed=0, random_frac=0.0):
+    def make_dataset(self, size, context_len, horizon_patches, patch_len=None, seed=0, random_frac=0.0,
+                     context_actions=False):
         """Logged trajectories as a torch Dataset (keys: context, future, actions, rewards[=-cost per patch]).
 
         ``random_frac`` (explore option, default 0 = unchanged): per (episode, patch), with this probability the
-        logged action is uniform in [-1, 1] independent of the state, so actions are not confounded with state."""
+        logged action is uniform in [-1, 1] independent of the state, so actions are not confounded with state.
+
+        ``context_actions`` (default False = unchanged): also store the warm-up actions that produced the context patches
+        (key ``context_actions``, (N, context_len/P*k, A)) for models with ``action_in_context``."""
         assert patch_len in (None, self.P), "patch_len must match the env's patch_len"
         self.reset(size, seed, context_len)
         ctx, acts, rew = self.obs(context_len).numpy(), [], []
+        ctx_acts = self.obs_actions(context_len).numpy() if context_actions else None
         start = len(self.x)
         er = np.random.default_rng([seed, 3]) if random_frac > 0 else None   # separate stream: default data unchanged
         for _ in range(horizon_patches):
@@ -133,8 +153,9 @@ class Env:
             acts.append(u[:, None] if self.k == 1 else u)
             rew.append(-cost)
         fut = np.stack(self.x[start:], 1).astype(np.float32)
+        extra = {} if ctx_acts is None else {"context_actions": ctx_acts}
         return ArrayDataset(context=ctx, future=fut, actions=np.concatenate(acts, 1).astype(np.float32),
-                            rewards=np.stack(rew, 1).astype(np.float32))
+                            rewards=np.stack(rew, 1).astype(np.float32), **extra)
 
 
 class Linear(Env):
