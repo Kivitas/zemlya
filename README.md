@@ -132,9 +132,9 @@ Forecasting (`docs/results/forecast_study.md`): quantile coverage is within 5 po
 task; `decision_latent="full"` gave a lower pinball loss than the default `"detach"` on two seeds; VICReg stays the default.
 Deployment numbers (CPU, nano, B=1): forecast ~5 ms, policy ~5 ms, CEM plan (128x3) ~130 ms; see `docs/DEPLOY.md`.
 
-**Stepwise world model (opt-in, `world_model="stepwise"`)**: a causal latent-dynamics rollout trained free-running plus teacher-forced. On linear it is the first setup where plan beats the policy (0.243 vs 0.261, with planner `value_weight=0`, one training seed); nonlinear is still worse than zero action (0.359 vs 0.303). Finer action granularity (`actions_per_patch`) is implemented but gave no measurable gain. See `docs/results/rollout_ablation.md`, `action_granularity.md`.
+**Stepwise world model (opt-in, `world_model="stepwise"`)**: a causal latent-dynamics rollout trained free-running plus teacher-forced. On linear it is the first setup where plan beats the policy (0.243 vs 0.261, with planner `value_weight=0`, one training seed); nonlinear needs action history in the encoder context: with `action_in_context=true` (plus `context_actions` in the data) plan reaches 0.236 / 0.210 (2 training seeds) vs zero 0.303, while state-only stays worse than zero (0.359 / 0.385); see `docs/results/nonlinear_action_history.md`. Finer action granularity (`actions_per_patch`) is implemented but gave no measurable gain. See `docs/results/rollout_ablation.md`, `action_granularity.md`.
 
-All new options (`world_model`, `actions_per_patch`, `action_cond`, `w_inverse`, `w_contrast`, `critic_dist`, `decision_latent`, `imagination_weight`,
+All new options (`world_model`, `actions_per_patch`, `action_cond`, `action_in_context`, `w_inverse`, `w_contrast`, `critic_dist`, `decision_latent`, `imagination_weight`,
 `policy_pool`, planner trust-region options) default to the previous behaviour; a golden-output test guards that.
 
 ## Sources consulted

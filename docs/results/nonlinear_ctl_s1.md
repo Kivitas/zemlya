@@ -1,0 +1,1 @@
+| nonlinear_ctl_s1 | nonlinear | 0.3032 | 0.3050 | 0.3853 | 0.2642 | plan-policy +0.0803 [+0.0591, +0.1007] | train 2268s | val {"latent": 0.3672, "latent_tf": 0.2928, "var": 0.0865, "cov": 7.0692, "forecast": 0.4756, "reward": 0.0185, "value": 0.003, "policy": -0.0062, "loss": 1.5201} |

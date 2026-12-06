@@ -1,0 +1,1 @@
+| nonlinear_invcon_s1 | nonlinear | 0.3032 | 0.3053 | 0.3384 | plan-policy +0.0331 [+0.0170, +0.0509] | train 1225s | val {"latent": 0.3682, "latent_tf": 0.3061, "var": 0.097, "cov": 7.181, "forecast": 0.4771, "reward": 0.017, "value": 0.0066, "policy": -0.0072, "inverse": 0.0015, "contrast": 0.0131, "contrast_gap": 0.0078, "loss": 1.5665} |
